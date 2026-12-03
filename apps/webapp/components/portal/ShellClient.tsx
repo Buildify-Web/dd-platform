@@ -14,6 +14,7 @@ const ICONS: Record<string, (p: React.SVGProps<SVGSVGElement>) => React.ReactEle
   users: I.IUsers,
   user: I.IUser,
   calendar: I.ICalendar,
+  clock: I.IClock,
   attendance: I.ICalendarCheck,
   book: I.IBook,
   pencil: I.IPencil,
@@ -39,26 +40,22 @@ const isActive = (pathname: string, item: NavItem) => (item.exact ? pathname ===
 export function SidebarNav({ groups, counts }: { groups: NavGroup[]; counts: Record<string, number> }) {
   const pathname = usePathname();
   const current = groups.find((g) => g.items.some((i) => isActive(pathname, i)))?.key ?? groups[0]!.key;
-  const [toggled, setOpen] = useState<Set<string>>(() => new Set());
-  // The group holding the current page is always open; the rest follow the user's toggles.
-  const open = new Set([...toggled, current]);
+  // One group is open at a time. The user's pick counts only on the page it was made on, so moving to
+  // another page opens that page's group and closes the rest (Main menu closes when Academics opens).
+  const [pick, setPick] = useState<{ path: string; key: string | null } | null>(null);
+  const openKey = pick && pick.path === pathname ? pick.key : current;
 
   return (
     <nav className="-mx-1 mt-3 min-h-0 flex-1 overflow-y-auto px-1 pb-3" aria-label="Main">
       {groups.map((g) => {
-        const expanded = open.has(g.key);
+        const expanded = openKey === g.key;
         const total = g.items.reduce((t, i) => t + (i.count ? (counts[i.count] ?? 0) : 0), 0);
         return (
           <div key={g.key} className="mt-1 first:mt-0">
             <button
               type="button"
               aria-expanded={expanded}
-              onClick={() => setOpen((o) => {
-                const n = new Set(o);
-                if (n.has(g.key)) n.delete(g.key);
-                else n.add(g.key);
-                return n;
-              })}
+              onClick={() => setPick({ path: pathname, key: expanded ? null : g.key })}
               className="flex h-9 w-full items-center gap-2 rounded-lg px-1.5 text-left text-[11.5px] text-muted hover:text-ink"
             >
               <span className="flex-1">{g.label}</span>

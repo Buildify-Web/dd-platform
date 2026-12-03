@@ -179,10 +179,12 @@ pnpm is installed via corepack/npm (`npm i -g pnpm` if missing).
 - Attendance: **below Grade 8 → one entry per day**; **Grade 9+ → morning and evening sessions**. (The scope does not say how Grade 8 is handled; confirm with the client.)
 - Assignments exist **only for Grades 9–12**.
 - Session type: **Online / Offline**. Learning mode: **Group / One-on-One**. Choosing **One-on-One forces Online and locks it**.
+- Boards: **CBSE, State board, NIOS, IGCSE, IB**. A course with no boards is offered for any board.
+- Fees: **flat per month**, **per subject** (monthly fee × the subjects a student takes), or **per hour** (rate × hours registered, per subject; 1-to-1 courses). The price list and how students map to it are in §10.11.
 
 ### Field validation (scope §4)
 - Person names (student, father, mother, teacher): **≤100 chars, letters, "." and spaces only**, no numerals.
-- Mobile: **exactly 10 digits**, numeric. Email: standard validation.
+- Mobile: **exactly 10 digits**, numeric. The only exception: overseas numbers from the roster keep `+` and the country code (8–15 digits after the `+`). Email: standard validation.
 - Address: **≤200 chars**. Profile photo / homework image: **≤2 MB**.
 - Course / competition name: **≤100 chars**. Enquiry, daily status text: **≤500 chars**.
 
@@ -195,7 +197,7 @@ pnpm is installed via corepack/npm (`npm i -g pnpm` if missing).
 ## 6. Feature scope
 
 ### 6.1 Public website — `apps/website` (built)
-Pages: Home, Courses (reflects configured courses and grades), Tutors (`/about-tutors`), Achievements, Gallery, Alumni & Feedback, Contact, Enquiry (≤500 chars, confirmation on success). Gallery, achievements and courses will later be **managed by admin** through the webapp: the content now lives in `apps/website/content/*.ts` and should switch to backend APIs.
+Pages: Home, Courses (reflects configured courses and grades), Tutors (`/about-tutors`), Achievements, Gallery, Alumni & Feedback, Contact, Enquiry (≤500 chars, confirmation on success). Gallery, achievements and courses will later be **managed by admin** through the webapp: courses now come from the backend (`GET /v1/public/courses`, read in `apps/website/lib/courses.ts`). Gallery and achievements still live in `apps/website/content/*.ts` and should switch to backend APIs.
 
 ### 6.2 Web admin portal — `apps/webapp` (next to build)
 - **Platform:** secure auth plus RBAC; account activation, password reset, and credentials emailed securely; file uploads with access-controlled downloads; email notifications; search, filters and date-range reports; **CSV and Excel export**; **audit history** (admin actions, fee changes, marks updates, attendance corrections); responsive UI.
@@ -644,7 +646,7 @@ Admin (`/admin/*`, guard `requireAdmin` on every page, sidebar from `components/
 | `/admin/leave` | Redirects to `/admin/approvals?tab=leave` |
 | `/admin/students` | Students list (search, grade, course, mode, status, export) |
 | `/admin/students/[id]` | Student profile: Overview (edit), Courses, Fees, Attendance, Homework, Marks |
-| `/admin/staff`, `/admin/staff/[id]` | Staff list; detail with teaching assignment, timetable, reset password, disable |
+| `/admin/staff`, `/admin/staff/[id]` | Teachers (one record each): staff accounts and teachers from the student roster. Roster teachers have no login until one is given (`POST /v1/staff/:id/login`). Detail shows the subjects and students they teach, and their teaching assignment, timetable, reset password and disable |
 | `/admin/courses`, `/admin/competitions` | Course and competition management |
 | `/admin/attendance` | Mark attendance (grade / course / date / session) |
 | `/admin/homework`, `/admin/class-updates`, `/admin/marks`, `/admin/question-papers`, `/admin/assignments` | Teaching screens, admin scope |
@@ -659,7 +661,7 @@ Admin (`/admin/*`, guard `requireAdmin` on every page, sidebar from `components/
 | `/admin/settings` | Institute settings (attendance times, RFID rules, thresholds, payment details, reminders) |
 | `/admin/profile` | My profile: Profile, Security, Notifications (`?tab=`) |
 
-Staff (`/staff/*`, guard `requireStaff`; sidebar from `nav.ts`): `/staff` dashboard, `/staff/students` (+ `[id]` read-only), `/staff/attendance`, `/staff/class-updates`, `/staff/homework`, `/staff/marks`, `/staff/assignments`, `/staff/question-papers`, `/staff/notices` (+ `/new`), `/staff/notifications`, `/staff/profile`. Staff never see admin-only pages; the backend returns 403 and the page redirects to `/denied`.
+Staff (`/staff/*`, guard `requireStaff`; sidebar from `nav.ts`): `/staff` dashboard, `/staff/students` (+ `[id]` read-only), `/staff/attendance`, `/staff/timetable` (weekly grid from `GET /v1/me/timetable`, read-only), `/staff/class-updates`, `/staff/homework`, `/staff/marks`, `/staff/assignments`, `/staff/question-papers`, `/staff/notices` (+ `/new`), `/staff/notifications`, `/staff/profile`. Staff never see admin-only pages; the backend returns 403 and the page redirects to `/denied`.
 
 Other: `/api/files/[id]` (access-checked file stream), `/api/export?src=…` (allow-listed export proxy). Login and activation routes are §9.
 
@@ -671,9 +673,10 @@ All routers check the session and role on the server. Admin-only unless noted. E
 | `meta` | `GET /meta` (courses, competitions, the actor's classes, settings), `GET /meta/counts` (sidebar badges), `GET /meta/search?q=` (⌘K), `GET /meta/class-students` |
 | `dashboard` | `GET /dashboard/admin`, `GET /dashboard/staff` |
 | `approvals` | `GET /approvals?tab&status`, registrations `GET/POST …/:id/approve\|request-info\|reject`, `POST /approvals/registrations` (admin enters one), enrolment `…/enrolment/:id/approve\|reject`, leave `…/leave/:id/approve\|reject`. `POST /v1/public/registrations` (mobile intake, rate limited, no session). `/v1/leave/mine` (staff own leave) |
-| `students` | `GET /students` (+ `/export`), `GET /students/mine` (staff), `GET /students/:id` (+ `/attendance`, `/homework`, `/marks`), `PATCH /students/:id`, `POST/DELETE …/enrolments` |
-| `staff` | `GET /staff` (+ `/export`), `GET /staff/:id`, `POST /staff`, `PATCH /staff/:id`, `PUT …/assignment`, `PUT …/timetable`, `POST …/reset-password`, `POST …/status` |
-| `courses` | `GET/POST /courses`, `PATCH /courses/:id`, `POST …/archive`; `/competitions` same shape, plus `GET …/:id/registrations` |
+| `students` | `GET /students` (+ `/export`), `POST /students` (admin adds a student: courses enrolled, this month's fee created),  `GET /students/mine` (staff), `GET /students/:id` (+ `/attendance`, `/homework`, `/marks`), `PATCH /students/:id` (incl. `board`), `POST/DELETE …/enrolments`, `PUT …/subjects` (subjects and roster tutors) |
+| `public/courses` | `GET /v1/public/courses`: published courses for the website (no login) |
+| `staff` | `GET /staff` (+ `/export`), `GET /staff/:id`, `POST /staff`, `PATCH /staff/:id`, `POST /staff/:id/login` (give a roster teacher a login), `PUT …/assignment`, `PUT …/timetable` (`{ key, blocks: [{ days, startTime, endTime, room }] }`: admin sets one subject's timings in one go, replacing the old ones; an empty list takes it off; a timing that overlaps another of the teacher's classes is refused), `POST …/reset-password`, `POST …/status` |
+| `courses` | `GET/POST /courses` (boards, learning mode, pricing), `PATCH /courses/:id`, `POST …/archive`; `/competitions` same shape, plus `GET …/:id/registrations` |
 | `attendance` | `GET /attendance/sheet`, `PUT /attendance/sheet` (saves changes; corrections audited; parents notified on Absent), `GET /attendance/today` |
 | `homework` | `GET/POST /homework`, `GET/DELETE /homework/:id`, `POST /homework/submissions/:id/review`, `GET /homework/report/summary` (+ `/export`); `/class-updates` `GET/POST/DELETE` |
 | `assignments` | `GET/POST /assignments`, `DELETE /assignments/:id` (link stops working) |
@@ -692,8 +695,8 @@ Auth endpoints (`/v1/auth/*`) are in §9.6.
 ### 10.4 Data model (`packages/db/prisma/schema.prisma`)
 Migrations: `20261116000000_auth` (§9.9), `20261117000000_portal` (all portal tables), `20261117010000_announcement_filters`. Money is whole rupees (`Int`). Calendar days are `@db.Date` read as IST. Readable codes come from `Counter` sequences: `DD-0921` (student), `DD-ST-007` (staff), `REG-0922`, `ENR-0091`.
 
-- **People:** `User` (ADMIN / STAFF, with `designation`, `subject`, `staffCode`, `preferences`), `Student` (code, grade, roll, parent/father/mother, mobile 10 digits, session type, learning mode, ACTIVE/INACTIVE, `feeRemindersEnabled`), `Enrolment` (course link, `endedAt`, `feeOverride`), `Registration`, `EnrolmentChange`, `LeaveRequest`, `TeachingAssignment` (grade + course + subject, timetable `days`/`startTime`/`endTime`/`room`).
-- **Academics:** `Course` (category, grades[], subjects[], monthlyFee, isMandatory), `Competition` / `SubCompetition` / `CompetitionRegistration`, `AttendanceRecord` (unique per student × date × session; source RFID / MANUAL / LEAVE; `late`), `ClassUpdate`, `Homework` / `HomeworkSubmission` (`hiddenAt`), `Assignment` / `AssignmentView`, `QuestionPaper` (AWAITING / ACTIVE / DELETED), `Test` / `Mark` (`resultsVisible`).
+- **People:** `User` (ADMIN / STAFF, with `designation`, `subject`, `staffCode`, `preferences`), `Student` (code, grade, roll, parent/father/mother, mobile 10 digits, session type, learning mode, ACTIVE/INACTIVE, `feeRemindersEnabled`), `Enrolment` (course link, `endedAt`, `feeOverride`), `Registration`, `EnrolmentChange`, `LeaveRequest`, `TeachingAssignment` (grade + course + subject), and `TimetableSlot` (one time block of that class: `day` 0 = Sunday … 6 = Saturday, `startTime`/`endTime` "HH:MM" IST, `room`; a class can have many). **Roster:** `StudentSubject` (a student's subject and the teacher who teaches it; `staffId` = the teacher's `User`, role STAFF). `Student` also has `board` and `importRef` (the sheet row, so re-imports don't duplicate).
+- **Academics:** `Course` (category, grades[], boards[], learningMode, pricing FLAT / PER_SUBJECT, subjects[], monthlyFee, isMandatory, `sourceKey` for price-list rows; `Enrolment.units` = subjects billed), `Competition` / `SubCompetition` / `CompetitionRegistration`, `AttendanceRecord` (unique per student × date × session; source RFID / MANUAL / LEAVE; `late`), `ClassUpdate`, `Homework` / `HomeworkSubmission` (`hiddenAt`), `Assignment` / `AssignmentView`, `QuestionPaper` (AWAITING / ACTIVE / DELETED), `Test` / `Mark` (`resultsVisible`).
 - **Money:** `FeeRecord` (per student per month, unique; `totalDue`, `paid`, `status`, `statusOverride`), `FeeCharge` (COURSE / OVERRIDE / ONE_TIME / COMPETITION), `FeeEvent` (history, kept), `Payment` (PARENT or ADMIN source; PENDING / VERIFIED / REJECTED), `FeeReminder` (one row per 10 / 20 / last reminder, so each is sent once).
 - **Comms:** `Announcement` (kind, audiences[], filters, status DRAFT / SCHEDULED / SENT), `Notification` (USER inbox or PARENT for the app).
 - **RFID:** `RfidDevice` (key stored as SHA-256), `RfidCard` (uid `04:A3:7F:12`, ACTIVE / DISABLED / REPLACED), `RfidScan` (every tap, incl. UNKNOWN / REPEAT / DISABLED_CARD; `resolvedAt`).
@@ -703,6 +706,9 @@ Migrations: `20261116000000_auth` (§9.9), `20261117000000_portal` (all portal t
 ### 10.5 Business rules implemented (scope §5–6 and the designs)
 - **Grades:** Pre-KG, LKG, UKG, Grade 1–12. Course eligibility by category (`gradesAllowedFor`): Phonics Pre-KG–2; tuition / olympiad / spell bee Pre-KG–8; subjects Grade 9–12.
 - **Mandatory course:** Maths & Science is included and cannot be removed for Grades 9–10.
+- **Unit-priced fees:** a PER_SUBJECT course bills `monthlyFee × Enrolment.units` (units = subjects taken). A PER_HOUR course bills `rate × units`, where units = the hours registered across the student's subjects (`StudentSubject.hoursPerMonth`). A flat course bills once. An override replaces the whole charge (`services/fees.ts`).
+- **Teacher scope (assigned students only):** a staff login sees a student only when the admin has named that teacher for the student's subject (`StudentSubject.staffId`). A student with no named teacher for a subject is shown to no teacher. Teaching assignments (grade + subject) decide which classes a teacher can work in and which timetable they have; they do not decide which students are theirs. `assignedStudentsWhere(staffId, { grade, subject })` in `services/scope.ts` is the rule, and `classStudentsWhere(c, staffId)` and `visibleStudentsWhere` use it everywhere a teacher sees or acts on students: My students, the student list and profile, counts, the attendance sheet, homework, marks, class updates, assignments, question papers, class notices and parent notifications, the attendance reminders. Admin sees every student of a class. There is one teacher record per person: a `User` with role STAFF. Status NO_LOGIN means they have no sign-in yet.
+- **Roster import:** `modules/roster/` reads the client's spreadsheet. Courses match by `sourceKey`, students by `importRef`, teachers by name (an existing staff member with that name is used, otherwise one is added with no login), so a re-run changes nothing already there. Name variants that are one person are merged (`TUTOR_ALIASES`).
 - **Sessions:** Grade 8 and below = one "Day" entry; Grade 9+ = Morning and Evening.
 - **Learning mode:** One-on-one forces Online (`effectiveSessionType`) and locks the session control.
 - **Inactive** only when the student has no active enrolments (API returns 409 with the field message).
@@ -710,7 +716,7 @@ Migrations: `20261116000000_auth` (§9.9), `20261117000000_portal` (all portal t
 - **Fees:** an active student gets a record per month (`ensureMonth`). Status = PAID / PARTIAL / UNPAID from paid vs total, unless a manual status is set. One-time charges and overrides recalculate the record. Verified payments only count.
 - **Reminders:** 10th (all with a balance), 20th and last day (if still unpaid), at 10:00 IST. Exempt students are skipped. Each reminder shows the correct balance.
 - **Attendance:** RFID tap → Present (Late after the session cut-off). Repeats within the dedupe window are ignored. Approved leave pre-fills Leave. Changing a saved mark is a correction, written to the audit log. Parents are notified on Absent.
-- **Teacher scope:** a teacher sees only students in the grade × course of their assignments (`services/scope.ts`); admin sees all. Staff can post notices only to their own classes.
+- **Teacher scope (assigned students only):** a teacher sees only the students named to them in `StudentSubject` (`staffId`), subject by subject; admin sees all. `services/scope.ts` is the single source: `teacherClasses` (classes with at least one assigned student, shown to the teacher), `teacherStudentCount` (unique students, so a student in two subjects counts once), `teacherAttendanceGroups` (grade × course lists the teacher marks, sized by assigned students), `classStudentsWhere(c, staffId?)`. Classes are derived from the named students as well as `TeachingAssignment`, so a teacher with named students always sees their classes. Attendance is recorded per course (grade + course), not per subject. Staff can post notices only to their own classes.
 - **Homework:** given to a class; parents notified; feedback notifies the parent; completed homework is hidden after 1 month (daily job).
 - **Assignments:** Grades 9–12 only. Deleting one kills its link (`/api/files/:id` re-checks the owner).
 - **Question papers:** hidden until admin activates; admin is alerted on each upload; deleted papers' links return 404.
@@ -768,6 +774,7 @@ Tokens are in `app/globals.css` `@theme`: the website's brand colours, plus `can
 
 ### 10.9 Running locally and sample data
 1. `pnpm db:up` → `pnpm db:deploy` (applies all migrations).
+   - **Real roster (optional):** `pnpm --filter @dd/backend import:roster -- "<path to the .xlsx>"` is a dry run. Check the report, then run it again with `--apply`. Keep the spreadsheet outside the repo: it holds children's names and parents' numbers. Nothing from it is committed.
 2. `pnpm --filter @dd/backend seed:dev`: development-only sample data (refuses in production). Creates **dev-admin@example.test / DevPass123** (ADMIN) and **dev-staff@example.test / DevPass123** (Lakshmi Narayanan, teacher), plus about 20 sample students, courses, a week of attendance, RFID taps, fees, homework, marks, announcements, notifications and audit rows. Run it once; it skips if `Counter 'dev-seed'` exists.
 3. `pnpm dev:backend` (port 4000) and `pnpm dev:webapp` (port 3100). Sign in at `http://localhost:3100/login/admin` or `/login/staff`.
 4. RFID test: `POST http://localhost:4000/v1/rfid/device/scans` with header `X-Device-Key: dev-gate-1-key-0123456789` and body `{"scans":[{"cardUid":"04a37f99"}]}`.
@@ -778,7 +785,7 @@ Verified in this build: all admin and staff routes return 200 with no error boun
 **Not yet verified:** full browser click-through of every form (only the screens above were screenshotted at 1372 and 390); the admin and staff notification inbox visuals; 360 / 768 / 1024 / 1280 / 1440 widths; Docker images for the new code.
 
 ### 10.10 Open items (client input or later work)
-- **Real students and staff:** the client sends the lists later. Do not seed real people.
+- **Real students and staff:** the client's roster was imported in Nov 2026 (§10.11). Tutor logins and tutor details are still to come. The dev seed still must not run against a production database.
 - **Grade 8 attendance:** the scope doesn't say whether it's one entry per day or two sessions. The code treats Grade 8 as one "Day" session. Confirm with the client.
 - **Parent sign-in and app API:** the mobile app needs parent auth (the `PARENT` portal in `SessionPortal` is not yet added). Registration intake, signed file links and the public content feed exist; enrolment-change intake exists as `createEnrolmentChange()` in `approvals/routes.ts` but has no parent-facing route yet.
 - **RFID hardware:** the Availo model, firmware and protocol must be verified before the device integration is final (scope §6.4). The `/v1/rfid/device/*` contract is a placeholder until then.
@@ -788,3 +795,25 @@ Verified in this build: all admin and staff routes return 200 with no error boun
 - **Tamil:** the UI toggle and cached auto-translation of user content (scope §6.3) are not built.
 - **Designs with no source:** admin dashboard, courses, competitions, settings, and the staff student page were built from the house style, not from designs. Show them to the client for sign-off.
 - **Security:** keep `FILE_URL_SECRET` (≥32 chars) and `INTERNAL_API_KEYS` set in production; the backend refuses to start without them.
+
+### 10.11 Student roster and price list (imported Nov 2026): what to confirm
+Source: `Students Database & Course Details.xlsx` from the client. The import read 98 students (LKG–Grade 12 and 1-to-1), 22 tutors and 23 price-list courses (`modules/roster/catalogue.ts`, keys PL-01…PL-23).
+- **How students map to courses:** academic subjects bill the tuition course for their grade and board (flat for LKG–5, per subject from Grade 6). Olympiad and Spell Bee subjects add the olympiad course. One-to-one students use the per-hour course, billed per subject.
+- **Confirm the amounts:**
+  - PL-21, State board Grade 12 per subject, is **₹100**. Every other grade is ₹400 or more. Probably a typo.
+  - PL-22 and PL-23 are **per hour, per subject** (1-to-1). The sheet column says "Fees Per Month", but the amount is charged per hour only. The sheet has **no hours**: the 13 one-to-one students start at 0 hours and bill nothing until hours are entered on their Subjects tab.
+- **Students who need a person:**
+  - Saketharaman (Grade 4, NIOS): NIOS isn't in the price list, so NIOS is **priced as CBSE** (`PRICED_AS` in `catalogue.ts`): Grade 4 tuition ₹1,200 and Olympiad & Spell Bee ₹2,300. He takes six academic subjects. Confirm the board pricing.
+  - Regular Tuition is "any 4 subjects" for one flat fee. **15 students take 5–7 subjects** and are billed the flat fee. Confirm whether the fee should go up.
+  - Seyon Saravanan (1-to-1, Grade 6): takes only olympiad subjects, so the group olympiad course is used. There's no 1-to-1 olympiad price.
+  - Four overseas numbers (+1…, +31…) are stored with the `+`.
+- **Teachers:**
+  - "Nithyasri" and "Nithyashri" are merged as **Nithyashri**. "KalaiSelvan" and "Kalaiselvan" are merged. Confirm both.
+  - "Aishwarya" stays separate from "B. Aishvarya" on the website (B.Tech IT). Confirm they're the same person.
+  - The teacher database wasn't in the upload. Teachers are first names from the sheet. Add full names, mobiles and emails on their Staff page.
+  - Roster teachers have no logins yet. Give one on their Staff page (the email is the username). Their students show once they can sign in.
+- **Other:**
+  - S.No 57 is missing from the sheet (56 → 58). Confirm no student was dropped.
+  - Registration totals count one subject for a per-subject course, because the form doesn't ask for subjects.
+  - Phonics has no row in the price list, so it doesn't appear on the website. Add it as a course if it's offered.
+  - Monthly fee records are made by the normal job for the current month. The 10th reminder uses these fees, so check them before then.

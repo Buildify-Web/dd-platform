@@ -1,6 +1,7 @@
 import { IFile } from "@/components/portal/icons";
 import { Card, Empty, LinkTabs, Notice, PageHeader, Pill } from "@/components/ui/kit";
 import { api, param, type SearchParams } from "@/lib/api";
+import { teachingView } from "@dd/shared/domain";
 import { getMeta } from "@/lib/portal";
 import { PaperActions, UploadPaperButton } from "./PapersClient";
 
@@ -19,7 +20,7 @@ export async function PapersView({ portal, searchParams }: { portal: "admin" | "
   const base = `/${portal}/question-papers`;
   return (
     <>
-      <PageHeader title="Question papers" crumb={portal === "admin" ? "Academics / Question papers" : "Teaching / Question papers"} actions={<UploadPaperButton classes={meta.classes} admin={portal === "admin"} courses={meta.courses} />} />
+      <PageHeader title="Question papers" crumb={portal === "admin" ? "Academics / Question papers" : "Teaching / Question papers"} actions={<UploadPaperButton classes={meta.classes} admin={portal === "admin"} courses={teachingView(meta.courses)} />} />
       {portal === "admin" ? (
         <Notice className="mb-3">Only activated papers are shown to parents, as links. Deleted papers and their links stop working.</Notice>
       ) : (

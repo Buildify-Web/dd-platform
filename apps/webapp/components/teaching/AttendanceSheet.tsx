@@ -121,7 +121,7 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
                           <Avatar name={r.name} size={30} />
                           <span>
                             <span className="block text-[14px]">{r.name}</span>
-                            <span className="block text-[12px] text-muted">Roll {String(r.rollNo ?? "—").padStart(2, "0")}</span>
+                            <span className="block text-[12px] text-muted">{r.rollNo ? `Roll ${String(r.rollNo).padStart(2, "0")}` : "No roll number"}</span>
                           </span>
                         </span>
                       </td>

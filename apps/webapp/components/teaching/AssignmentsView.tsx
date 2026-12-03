@@ -1,8 +1,7 @@
-import { gradeLabel, gradeNumber } from "@dd/shared/domain";
 import { IClipboard } from "@/components/portal/icons";
 import { Card, cx, Empty } from "@/components/ui/kit";
 import { api } from "@/lib/api";
-import { getMeta, type ClassInfo } from "@/lib/portal";
+import { classOptions, getMeta } from "@/lib/portal";
 import { AssignmentRowActions, NewAssignment } from "./AssignmentsClient";
 
 type Row = { id: string; title: string; classLabel: string; student: string | null; when: string; fileId: string; fileType: "PDF" | "DOC" | "IMG"; opened: number; total: number; teacher: string };
@@ -12,28 +11,8 @@ const tile = { PDF: "bg-danger-tint text-danger-ink", DOC: "bg-info-tint text-in
 /** Design: "Assignments" (Teaching · Grades 9–12). Admin sees every teacher's and can delete any. */
 export async function AssignmentsView({ portal }: { portal: "admin" | "staff" }) {
   const [d, meta] = await Promise.all([api<{ rows: Row[] }>("/v1/assignments", portal), getMeta(portal)]);
-  // Assignments exist only for Grades 9–12.
-  let classes: ClassInfo[] = meta.classes.filter((c) => gradeNumber(c.grade) >= 9);
-  if (portal === "admin")
-    classes = meta.courses.flatMap((c) =>
-      c.grades
-        .filter((g) => gradeNumber(g) >= 9)
-        .flatMap((g) =>
-          (c.subjects.length ? c.subjects : [""]).map((s) => ({
-            grade: g,
-            courseId: c.id,
-            subject: s,
-            key: `${g}.${c.id}.${s}`,
-            label: `${gradeLabel(g)} · ${s || c.name}`,
-            courseName: c.name,
-            studentCount: 0,
-            days: [],
-            startTime: null,
-            endTime: null,
-            room: null,
-          })),
-        ),
-    );
+  // Assignments exist only for Grades 9–12 (client scope). Admin sees every class; staff see their own.
+  const classes = classOptions(meta, portal, 9);
   return (
     <>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">

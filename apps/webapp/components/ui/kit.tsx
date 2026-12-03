@@ -26,15 +26,21 @@ export const btn = {
 };
 
 // ── Layout ──
+/** The one back button used across the portal: a pill with an arrow, above the page title. */
+export function BackLink({ href, label }: { href: string; label: string }) {
+  return (
+    <Link href={href} className="mb-3 inline-flex items-center gap-2 rounded-full border border-line bg-white px-4 py-2 text-[13px] text-ink transition-colors hover:border-ink">
+      <span aria-hidden className="text-ink-soft">←</span>
+      {label}
+    </Link>
+  );
+}
+
 export function PageHeader({ title, crumb, actions, note, back }: { title: ReactNode; crumb?: ReactNode; actions?: ReactNode; note?: ReactNode; back?: { href: string; label: string } }) {
   return (
     <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
       <div className="min-w-0">
-        {back && (
-          <Link href={back.href} className="mb-1 inline-block text-[12.5px] text-muted hover:text-ink">
-            {back.label}
-          </Link>
-        )}
+        {back && <BackLink href={back.href} label={back.label} />}
         <h1 className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[clamp(1.4rem,2.2vw,1.65rem)] leading-tight font-normal tracking-[-0.01em]">
           <span className="min-w-0 [overflow-wrap:break-word]">{title}</span>
           {crumb && <span className="text-[12.5px] font-normal tracking-normal text-muted">{crumb}</span>}

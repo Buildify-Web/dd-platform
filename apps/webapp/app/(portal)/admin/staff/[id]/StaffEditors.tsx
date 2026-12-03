@@ -4,9 +4,9 @@ import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { GradeCourseEditor, type EditorSelection } from "@/components/teaching/GradeCourseEditor";
 import { ActionButton, useAction } from "@/components/ui/client";
-import { btn, Card, cx, inputBase } from "@/components/ui/kit";
-import { deleteStaff, resetStaffPassword, saveAssignment, saveTimetable, setStaffStatus } from "@/lib/actions";
-import type { ClassInfo, CourseLite } from "@/lib/portal";
+import { btn, Card } from "@/components/ui/kit";
+import { deleteStaff, resetStaffPassword, saveAssignment, setStaffStatus } from "@/lib/actions";
+import type { CourseLite } from "@/lib/portal";
 
 /** Reset password / Disable (or Enable) / Delete account. */
 export function AccountActions({ id, status, name }: { id: string; status: string; name: string }) {
@@ -55,10 +55,27 @@ export function AccountActions({ id, status, name }: { id: string; status: strin
 }
 
 /** Teaching assignment, grade by grade: which courses (and subjects) this teacher takes in each grade. */
-export function AssignmentEditor({ staffId, initial, courses }: { staffId: string; initial: { selection: EditorSelection[] }; courses: CourseLite[] }) {
+export function AssignmentEditor({
+  staffId,
+  initial,
+  courses,
+  roster,
+}: {
+  staffId: string;
+  initial: { selection: EditorSelection[] };
+  courses: CourseLite[];
+  /** The students this teacher teaches, each with the subjects they take from them. */
+  roster: { grade: string; subjects: string[] }[];
+}) {
   const [value, setValue] = useState<EditorSelection[]>(initial.selection);
   const [pending, run] = useAction();
-  const catalog = useMemo(() => courses.map((c) => ({ id: c.id, name: c.name, grades: c.grades, subjects: c.subjects })), [courses]);
+  const catalog = useMemo(() => courses.map((c) => ({ id: c.id, name: c.name, grades: c.grades, gradeSubjects: c.gradeSubjects })), [courses]);
+  // Subjects the teacher already teaches students in, per grade (the roster is per student).
+  const rosterSubjects = useMemo(() => {
+    const out: Record<string, string[]> = {};
+    for (const r of roster) for (const s of r.subjects) out[r.grade] = [...new Set([...(out[r.grade] ?? []), s])];
+    return out;
+  }, [roster]);
 
   const norm = (s: EditorSelection[]) =>
     JSON.stringify(
@@ -70,7 +87,7 @@ export function AssignmentEditor({ staffId, initial, courses }: { staffId: strin
 
   return (
     <Card title="Teaching assignment" action={<span className="text-[12px] text-muted">The teacher sees students of these grades and courses</span>}>
-      <GradeCourseEditor courses={catalog} value={value} onChange={setValue} disabled={pending} />
+      <GradeCourseEditor courses={catalog} value={value} onChange={setValue} rosterSubjects={rosterSubjects} disabled={pending} />
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
         <p className="text-[12.5px] text-muted">Saving updates the teacher&rsquo;s courses straight away.</p>
         <div className="flex gap-2">
@@ -87,60 +104,3 @@ export function AssignmentEditor({ staffId, initial, courses }: { staffId: strin
   );
 }
 
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-/** Timetable per class (drives the staff dashboard's "Next class" and today's list). */
-export function TimetableEditor({ staffId, classes }: { staffId: string; classes: ClassInfo[] }) {
-  const init = () => classes.map((c) => ({ key: c.key, label: c.label, days: c.days, startTime: c.startTime ?? "", endTime: c.endTime ?? "", room: c.room ?? "" }));
-  const [rows, setRows] = useState(init);
-  const [pending, run] = useAction();
-  if (!classes.length) return null;
-  const dirty = JSON.stringify(rows) !== JSON.stringify(init());
-  const set = (i: number, patch: Partial<(typeof rows)[number]>) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)));
-  return (
-    <Card title="Timetable" action={<span className="text-[12px] text-muted">Shown on the teacher&rsquo;s dashboard</span>}>
-      <ul className="divide-y divide-line">
-        {rows.map((r, i) => (
-          <li key={r.key} className="grid gap-3 py-3.5 first:pt-0 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
-            <div className="min-w-0">
-              <p className="text-[14px]">{r.label}</p>
-              <div className="mt-2 flex flex-wrap gap-1">
-                {DAYS.map((d, n) => {
-                  const on = r.days.includes(n);
-                  return (
-                    <button
-                      key={d}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => set(i, { days: on ? r.days.filter((x) => x !== n) : [...r.days, n].sort() })}
-                      className={cx("h-8 w-11 rounded-full text-[12px] transition-colors", on ? "bg-ink text-white" : "bg-soft text-muted hover:text-ink")}
-                    >
-                      {d}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <input type="time" aria-label={`${r.label} start`} value={r.startTime} onChange={(e) => set(i, { startTime: e.target.value })} className={cx(inputBase, "h-11 px-3 w-[120px]")} />
-              <span className="text-muted">–</span>
-              <input type="time" aria-label={`${r.label} end`} value={r.endTime} onChange={(e) => set(i, { endTime: e.target.value })} className={cx(inputBase, "h-11 px-3 w-[120px]")} />
-              <input aria-label={`${r.label} room`} placeholder="Room" maxLength={30} value={r.room} onChange={(e) => set(i, { room: e.target.value })} className={cx(inputBase, "h-11 px-3 w-[110px]")} />
-            </div>
-          </li>
-        ))}
-      </ul>
-      <div className="mt-3 flex justify-end">
-        <button
-          type="button"
-          className={btn.dark}
-          disabled={!dirty || pending}
-          onClick={() => void run(() => saveTimetable(staffId, rows.map(({ key, days, startTime, endTime, room }) => ({ key, days, startTime, endTime, room }))), { success: "Timetable saved." })}
-        >
-          {pending && <span className="spinner" />}
-          Save timetable
-        </button>
-      </div>
-    </Card>
-  );
-}

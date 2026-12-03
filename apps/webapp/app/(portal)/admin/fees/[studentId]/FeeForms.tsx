@@ -3,10 +3,17 @@
 import { formatINR, istDate, type FeeStatus, type PaymentMethod } from "@dd/shared/domain";
 import { useState } from "react";
 import { ActionButton, Dialog, Field, SelectBox, Toggle, useAction } from "@/components/ui/client";
-import { btn, Card, cx, inputCls } from "@/components/ui/kit";
-import { addOneTimeCharge, overrideFee, recordPayment, removeCharge, setFeeReminders, setFeeStatus } from "@/lib/actions";
+import { btn, Card, cx, Empty, inputCls } from "@/components/ui/kit";
+import { addEnrolment, addOneTimeCharge, overrideFee, recordPayment, removeCharge, removeEnrolment, setFeeReminders, setFeeStatus } from "@/lib/actions";
 
 const digits = (v: string) => v.replace(/\D/g, "");
+
+/** A course the student is on, as the fee record shows it. `standard` is this month's charge without changes. */
+export type EnrolledCourse = { id: string; courseId: string; name: string; detail: string | null; pricing: string; units: number; standard: number; override: number | null };
+/** A course the admin can add for the student's grade. */
+export type AddableCourse = { id: string; label: string; pricing: string; fee: number };
+
+const feeNote = (pricing: string, fee: number) => (pricing === "PER_SUBJECT" ? `${formatINR(fee)} per subject` : pricing === "PER_HOUR" ? `${formatINR(fee)} per hour` : `${formatINR(fee)} a month`);
 
 /** Right card: record an offline payment. Status updates automatically; the parent is notified. */
 export function RecordPayment({ studentId, month, balance }: { studentId: string; month: string; balance: number }) {
@@ -86,7 +93,7 @@ export function RemindersToggle({ studentId, enabled }: { studentId: string; ena
 
 export function ManualStatus({ recordId, status, override }: { recordId: string; status: FeeStatus; override: FeeStatus | null }) {
   const [pending, run] = useAction();
-  const opts: [FeeStatus, string][] = [
+  const opts: [Exclude<FeeStatus, "NOT_ALLOCATED">, string][] = [
     ["PAID", "Paid completely"],
     ["PARTIAL", "Paid partially"],
     ["UNPAID", "Unpaid"],
@@ -129,58 +136,141 @@ export function RemoveCharge({ id, label }: { id: string; label: string }) {
   );
 }
 
-/** "Override course fee" and "+ One-time payment" (charges card header). */
-export function ChargeButtons({ studentId, month, enrolments }: { studentId: string; month: string; enrolments: { courseId: string; name: string; fee: number; override: number | null }[] }) {
-  const [dialog, setDialog] = useState<"override" | "one" | null>(null);
-  const [o, setO] = useState({ courseId: enrolments[0]?.courseId ?? "", amount: "", reason: "", ongoing: true });
-  const [t, setT] = useState({ label: "", detail: "", amount: "" });
-  const [pending, run] = useAction();
-  const course = enrolments.find((e) => e.courseId === o.courseId);
+/**
+ * The student's courses: add one (for their grade), remove one, or change its fee. A change to the fee
+ * is the standard charge's replacement for this student (e.g. a sibling concession); "Reset" puts the standard back.
+ */
+export function CourseLines({ studentId, month, enrolments, addable, currentMonth }: { studentId: string; month: string; enrolments: EnrolledCourse[]; addable: AddableCourse[]; currentMonth: boolean }) {
+  const [adding, setAdding] = useState(false);
+  const [changing, setChanging] = useState<EnrolledCourse | null>(null);
   return (
-    <span className="flex flex-wrap gap-2">
-      <button type="button" className={btn.whiteSm} disabled={!enrolments.length} onClick={() => setDialog("override")}>
-        Override course fee
-      </button>
-      <button type="button" className={btn.whiteSm} onClick={() => setDialog("one")}>
-        + One-time payment
-      </button>
-      <Dialog open={dialog === "override"} onClose={() => setDialog(null)} title="Override course fee">
-        <div className="grid gap-4">
-          <Field label="Course">
-            {(id) => <SelectBox id={id} value={o.courseId} onChange={(v) => setO({ ...o, courseId: v })} options={enrolments.map((e) => ({ value: e.courseId, label: `${e.name} · ${formatINR(e.fee)}${e.override !== null ? ` (now ${formatINR(e.override)})` : ""}` }))} />}
+    <Card title="Courses" action={<button type="button" className={btn.whiteSm} disabled={!addable.length} onClick={() => setAdding(true)}>+ Add course</button>} pad={false}>
+      {enrolments.length === 0 ? (
+        <div className="px-4 pb-4 sm:px-5">
+          <Empty title="No courses yet">Add the course this student takes. The fee for this month is set from it.</Empty>
+        </div>
+      ) : (
+        <ul className="divide-y divide-line border-t border-line">
+          {enrolments.map((e) => (
+            <li key={e.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+              <div className="min-w-0">
+                <p className="text-[14px] font-medium">{e.name}</p>
+                {e.detail && <p className="text-[12.5px] text-muted">{e.detail}</p>}
+                {e.override !== null && <p className="text-[12px] text-brand">Fee changed for this student (standard {formatINR(e.standard)})</p>}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="mr-1 text-[14px] font-semibold tabular-nums">{formatINR(e.override ?? e.standard)}</span>
+                <button type="button" className={btn.whiteSm} onClick={() => setChanging(e)}>
+                  Change fee
+                </button>
+                <ActionButton
+                  className={btn.whiteSm}
+                  action={() => removeEnrolment(studentId, e.id)}
+                  success="Course removed."
+                  confirm={{ title: `Remove ${e.name}?`, body: currentMonth ? "This month's charge is removed. Earlier months stay as they were billed." : "Changes apply from the current month.", confirmLabel: "Remove", danger: true }}
+                >
+                  Remove
+                </ActionButton>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!currentMonth && <p className="border-t border-line px-4 py-3 text-[12px] text-muted sm:px-5">Course changes apply to the current month, not to {month}.</p>}
+      <AddCourseDialog open={adding} onClose={() => setAdding(false)} studentId={studentId} addable={addable} />
+      {changing && <ChangeFeeDialog key={changing.id} course={changing} studentId={studentId} month={month} onClose={() => setChanging(null)} />}
+    </Card>
+  );
+}
+
+function AddCourseDialog({ open, onClose, studentId, addable }: { open: boolean; onClose: () => void; studentId: string; addable: AddableCourse[] }) {
+  const [courseId, setCourseId] = useState("");
+  const [pending, run] = useAction();
+  const chosen = addable.find((c) => c.id === courseId);
+  return (
+    <Dialog open={open} onClose={onClose} title="Add a course">
+      <div className="grid gap-4">
+        <p className="text-[13px] text-muted">Only courses for this student&apos;s grade that they aren&apos;t already on. Their CBSE or State board course is one choice per grade.</p>
+        <Field label="Course">
+          {(id) => <SelectBox id={id} value={courseId} placeholder="Choose a course…" onChange={setCourseId} options={addable.map((c) => ({ value: c.id, label: `${c.label} · ${feeNote(c.pricing, c.fee)}` }))} />}
+        </Field>
+        {chosen && <p className="text-[12.5px] text-muted">{chosen.pricing === "PER_HOUR" ? "Hours are added on the student's subjects. Nothing is billed until hours are entered." : "The fee is set from the subjects the student takes."}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className={btn.white} onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className={btn.dark}
+            disabled={pending || !courseId}
+            onClick={() => void run(() => addEnrolment(studentId, courseId), { success: "Course added.", onOk: () => (setCourseId(""), onClose()) })}
+          >
+            {pending && <span className="spinner" />}
+            Add course
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function ChangeFeeDialog({ course, studentId, month, onClose }: { course: EnrolledCourse; studentId: string; month: string; onClose: () => void }) {
+  const [o, setO] = useState({ amount: String(course.override ?? course.standard), reason: "", ongoing: true });
+  const [pending, run] = useAction();
+  const save = (amount: number, reason: string) =>
+    run(() => overrideFee(studentId, { month, courseId: course.courseId, amount, reason, ongoing: o.ongoing }), { success: amount === course.standard ? "Standard fee restored." : "Fee saved.", onOk: onClose });
+  return (
+    <Dialog open onClose={onClose} title={`Change fee · ${course.name}`}>
+      <div className="grid gap-4">
+        <p className="text-[13px] text-muted">
+          Standard for this month: <span className="text-ink">{formatINR(course.standard)}</span>
+          {course.pricing === "PER_SUBJECT" && course.units ? ` (${course.units} ${course.units === 1 ? "subject" : "subjects"})` : ""}
+        </p>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Monthly fee (₹)" hint={`Standard ${formatINR(course.standard)}`}>
+            {(id) => <input id={id} inputMode="numeric" value={o.amount} onChange={(e) => setO({ ...o, amount: digits(e.target.value) })} className={inputCls} />}
           </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="New monthly fee (₹)" hint={course ? `Standard ${formatINR(course.fee)}` : undefined}>
-              {(id) => <input id={id} inputMode="numeric" value={o.amount} onChange={(e) => setO({ ...o, amount: digits(e.target.value) })} className={inputCls} />}
-            </Field>
-            <Field label="Reason">
-              {(id) => <input id={id} maxLength={120} placeholder="e.g. sibling concession" value={o.reason} onChange={(e) => setO({ ...o, reason: e.target.value })} className={inputCls} />}
-            </Field>
-          </div>
-          <label className="flex items-center justify-between gap-3 rounded-2xl bg-frame p-3.5 text-[13.5px]">
-            <span>
-              Keep for future months
-              <span className="block text-[12px] text-muted">Off = this month only</span>
-            </span>
-            <Toggle checked={o.ongoing} label="Keep for future months" onChange={(v) => setO({ ...o, ongoing: v })} />
-          </label>
-          <div className="flex justify-end gap-2">
-            <button type="button" className={btn.white} onClick={() => setDialog(null)}>
+          <Field label="Reason">
+            {(id) => <input id={id} maxLength={120} placeholder="e.g. sibling concession" value={o.reason} onChange={(e) => setO({ ...o, reason: e.target.value })} className={inputCls} />}
+          </Field>
+        </div>
+        <label className="flex items-center justify-between gap-3 rounded-2xl bg-frame p-3.5 text-[13.5px]">
+          <span>
+            Keep for future months
+            <span className="block text-[12px] text-muted">Off = this month only</span>
+          </span>
+          <Toggle checked={o.ongoing} label="Keep for future months" onChange={(v) => setO({ ...o, ongoing: v })} />
+        </label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button type="button" className="text-[12.5px] text-brand hover:underline disabled:opacity-50" disabled={pending || course.override === null} onClick={() => void save(course.standard, "")}>
+            Reset to standard fee
+          </button>
+          <div className="flex gap-2">
+            <button type="button" className={btn.white} onClick={onClose}>
               Cancel
             </button>
-            <button
-              type="button"
-              className={btn.dark}
-              disabled={pending || o.amount === "" || !o.courseId}
-              onClick={() => void run(() => overrideFee(studentId, { month, courseId: o.courseId, amount: Number(o.amount), reason: o.reason.trim(), ongoing: o.ongoing }), { success: "Fee override saved.", onOk: () => setDialog(null) })}
-            >
+            <button type="button" className={btn.dark} disabled={pending || !Number(o.amount)} onClick={() => void save(Number(o.amount), o.reason.trim())}>
               {pending && <span className="spinner" />}
-              Save override
+              Save fee
             </button>
           </div>
         </div>
-      </Dialog>
-      <Dialog open={dialog === "one"} onClose={() => setDialog(null)} title="One-time payment">
+      </div>
+    </Dialog>
+  );
+}
+
+/** "+ One-time payment" (charges card header). */
+export function OneTimeButton({ studentId, month }: { studentId: string; month: string }) {
+  const [open, setOpen] = useState(false);
+  const [t, setT] = useState({ label: "", detail: "", amount: "" });
+  const [pending, run] = useAction();
+  return (
+    <span className="flex flex-wrap gap-2">
+      <button type="button" className={btn.whiteSm} onClick={() => setOpen(true)}>
+        + One-time payment
+      </button>
+      <Dialog open={open} onClose={() => setOpen(false)} title="One-time payment">
         <div className="grid gap-4">
           <p className="text-[13px] text-muted">Counts toward the outstanding balance and reminders for this month.</p>
           <Field label="Item">
@@ -193,14 +283,14 @@ export function ChargeButtons({ studentId, month, enrolments }: { studentId: str
             {(id) => <input id={id} inputMode="numeric" value={t.amount} onChange={(e) => setT({ ...t, amount: digits(e.target.value) })} className={inputCls} />}
           </Field>
           <div className="flex justify-end gap-2">
-            <button type="button" className={btn.white} onClick={() => setDialog(null)}>
+            <button type="button" className={btn.white} onClick={() => setOpen(false)}>
               Cancel
             </button>
             <button
               type="button"
               className={btn.dark}
               disabled={pending || !t.label.trim() || !Number(t.amount)}
-              onClick={() => void run(() => addOneTimeCharge(studentId, { month, label: t.label.trim(), detail: t.detail.trim(), amount: Number(t.amount) }), { success: "Charge added. The parent was notified.", onOk: () => (setDialog(null), setT({ label: "", detail: "", amount: "" })) })}
+              onClick={() => void run(() => addOneTimeCharge(studentId, { month, label: t.label.trim(), detail: t.detail.trim(), amount: Number(t.amount) }), { success: "Charge added. The parent was notified.", onOk: () => (setOpen(false), setT({ label: "", detail: "", amount: "" })) })}
             >
               {pending && <span className="spinner" />}
               Add charge

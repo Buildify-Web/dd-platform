@@ -1,13 +1,13 @@
 "use client";
 
 import { emailSchema } from "@dd/shared/auth";
-import { ADDRESS_MAX, effectiveSessionType, formatINR, GRADES, gradeLabel, mobileIssue, personNameSchema, type Grade, type LearningMode, type SessionType } from "@dd/shared/domain";
+import { ADDRESS_MAX, BOARDS, type Board, boardLabel, effectiveSessionType, formatINR, GRADES, gradeLabel, mobileIssue, personNameSchema, type Grade, type LearningMode, type SessionType } from "@dd/shared/domain";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { ITrash } from "@/components/portal/icons";
 import { ActionButton, Field, SelectBox, useAction } from "@/components/ui/client";
 import { btn, cx, inputCls, Pill, textareaCls } from "@/components/ui/kit";
-import { addEnrolment, deleteStudent, removeEnrolment, updateStudent } from "@/lib/actions";
+import { addEnrolment, deleteStudent, removeEnrolment, saveStudentSubjects, updateStudent } from "@/lib/actions";
 
 export type StudentDetail = {
   id: string;
@@ -20,6 +20,7 @@ export type StudentDetail = {
   address: string | null;
   sessionType: SessionType;
   learningMode: LearningMode;
+  board: Board | null;
   status: "ACTIVE" | "INACTIVE";
 };
 
@@ -85,6 +86,7 @@ export function OverviewForm({ s }: { s: StudentDetail }) {
     address: s.address ?? "",
     sessionType: s.sessionType,
     learningMode: s.learningMode,
+    board: s.board ?? "",
   };
   const [f, setF] = useState(initial);
   const [server, setServer] = useState<Record<string, string>>({});
@@ -112,7 +114,7 @@ export function OverviewForm({ s }: { s: StudentDetail }) {
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        void run(() => updateStudent(s.id, { ...changed, ...(changed.learningMode || changed.sessionType ? { sessionType: effectiveSessionType(f.learningMode, f.sessionType) } : {}) }), {
+        void run(() => updateStudent(s.id, { ...changed, ...(changed.board !== undefined ? { board: f.board || null } : {}), ...(changed.learningMode || changed.sessionType ? { sessionType: effectiveSessionType(f.learningMode, f.sessionType) } : {}) }), {
           success: "Changes saved.",
           onError: (x) => setServer(x.fields ?? {}),
         });
@@ -154,6 +156,16 @@ export function OverviewForm({ s }: { s: StudentDetail }) {
             />
           )}
         </Field>
+        <Field label="Board">
+          {(id) => (
+            <SelectBox
+              id={id}
+              value={f.board}
+              onChange={(v) => set("board", v as "" | Board)}
+              options={[{ value: "", label: "Not set" }, ...BOARDS.map((b) => ({ value: b, label: boardLabel[b] }))]}
+            />
+          )}
+        </Field>
         <Field label="Address" error={err("address")} className="sm:col-span-2 xl:col-span-4">
           {(id) => <textarea id={id} rows={3} value={f.address} onChange={(e) => set("address", e.target.value)} className={textareaCls} />}
         </Field>
@@ -178,8 +190,8 @@ export function CoursesManager({
   available,
 }: {
   studentId: string;
-  enrolments: { id: string; name: string; fee: number; feeOverride: number | null; overrideReason: string | null; mandatory: boolean }[];
-  available: { id: string; name: string; fee: number }[];
+  enrolments: { id: string; name: string; fee: number; pricing: string; units: number; feeOverride: number | null; overrideReason: string | null; mandatory: boolean }[];
+  available: { id: string; name: string; pricing: string; fee: number }[];
 }) {
   const [course, setCourse] = useState("");
   const [pending, run] = useAction();
@@ -191,7 +203,15 @@ export function CoursesManager({
             <div className="min-w-0">
               <p className="truncate text-[14px]">{e.name}</p>
               <p className="text-[12px] text-muted">
-                {e.feeOverride !== null ? `${formatINR(e.fee)} → ${formatINR(e.feeOverride)}${e.overrideReason ? ` (${e.overrideReason})` : ""}` : formatINR(e.fee)}/month
+                {e.feeOverride !== null
+                  ? `${formatINR(e.fee)} → ${formatINR(e.feeOverride)}${e.overrideReason ? ` (${e.overrideReason})` : ""} /month`
+                  : e.pricing === "PER_HOUR"
+                    ? e.units
+                      ? `${e.units} ${e.units === 1 ? "hour" : "hours"} × ${formatINR(e.fee)} an hour = ${formatINR(e.fee * e.units)} /month`
+                      : "No hours registered yet. Add them on the Subjects tab."
+                    : e.pricing === "PER_SUBJECT"
+                      ? `${e.units} ${e.units === 1 ? "subject" : "subjects"} × ${formatINR(e.fee)} = ${formatINR(e.fee * e.units)} /month`
+                      : `${formatINR(e.fee)} /month`}
               </p>
             </div>
             {e.mandatory ? (
@@ -207,13 +227,116 @@ export function CoursesManager({
       </ul>
       {available.length > 0 && (
         <div className="flex flex-wrap items-end gap-2">
-          <SelectBox aria-label="Add a course" className="w-full sm:w-72" value={course} onChange={setCourse} placeholder="Add a course…" options={available.map((c) => ({ value: c.id, label: `${c.name} · ${formatINR(c.fee)}` }))} />
+          <SelectBox aria-label="Add a course" className="w-full sm:w-72" value={course} onChange={setCourse} placeholder="Add a course…" options={available.map((c) => ({ value: c.id, label: `${c.name} · ${c.pricing === "PER_SUBJECT" ? `${formatINR(c.fee)} per subject` : c.pricing === "PER_HOUR" ? `${formatINR(c.fee)} per hour` : `${formatINR(c.fee)} a month`}` }))} />
           <button type="button" className={btn.dark} disabled={!course || pending} onClick={() => void run(() => addEnrolment(studentId, course), { success: "Course added. This month's fee was updated.", onOk: () => setCourse("") })}>
             {pending && <span className="spinner" />}
             Enrol
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Subjects tab: the subjects this student takes, the teacher for each, and the hours a month
+ * registered for each subject (billed on one-to-one courses). Saving replaces the list. A subject
+ * with no teacher shows "No teacher yet" so one can be assigned later.
+ */
+export function SubjectsEditor({
+  studentId,
+  subjects,
+  teachers,
+  subjectOptions,
+}: {
+  studentId: string;
+  subjects: { subject: string; staffId: string | null; hoursPerMonth: number | null }[];
+  teachers: { id: string; name: string }[];
+  /** The subjects of this student's grade (from the courses), so only grade subjects can be added. */
+  subjectOptions: string[];
+}) {
+  type Row = { subject: string; staffId: string; hours: string };
+  const initial: Row[] = subjects.map((x) => ({ subject: x.subject, staffId: x.staffId ?? "", hours: x.hoursPerMonth === null ? "" : String(x.hoursPerMonth) }));
+  const [rows, setRows] = useState<Row[]>(initial);
+  const [draft, setDraft] = useState("");
+  const [pending, run] = useAction();
+  const dirty = JSON.stringify(rows) !== JSON.stringify(initial);
+  const dupe = rows.length !== new Set(rows.map((r) => r.subject)).size;
+  const badHours = rows.some((r) => r.hours !== "" && !/^d{1,3}$/.test(r.hours));
+  const addable = subjectOptions.filter((o) => !rows.some((r) => r.subject === o));
+  const addSubject = () => {
+    const name = draft.trim();
+    if (!name || rows.some((r) => r.subject.toLowerCase() === name.toLowerCase())) return;
+    setRows([...rows, { subject: name, staffId: "", hours: "" }]);
+    setDraft("");
+  };
+  return (
+    <div className="grid gap-4">
+      <ul className="grid gap-2.5">
+        {rows.map((r, i) => (
+          <li key={r.subject} className="grid items-center gap-2 rounded-2xl bg-frame px-4 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_6rem_auto]">
+            <p className="truncate text-[14px]">{r.subject}</p>
+            <SelectBox
+              aria-label={`Teacher for ${r.subject}`}
+              value={r.staffId}
+              onChange={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, staffId: v } : x)))}
+              options={[{ value: "", label: "No teacher yet" }, ...teachers.map((t) => ({ value: t.id, label: t.name }))]}
+            />
+            <input
+              aria-label={`Hours a month for ${r.subject}`}
+              inputMode="numeric"
+              placeholder="Hours"
+              value={r.hours}
+              onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, hours: e.target.value.replace(/D/g, "").slice(0, 3) } : x)))}
+              className={inputCls}
+            />
+            <button type="button" className={btn.iconDanger} title={`Remove ${r.subject}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+              <ITrash className="size-4" />
+            </button>
+          </li>
+        ))}
+        {!rows.length && <li className="text-[13.5px] text-muted">No subjects yet. Add the subjects this student takes.</li>}
+      </ul>
+      <p className="text-[12.5px] text-muted">Hours a month are billed on one-to-one courses (rate per hour, per subject). Leave blank for group courses.</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="w-full sm:w-72">
+          <SelectBox
+            aria-label="New subject"
+            value={draft}
+            placeholder={addable.length ? "Choose a subject for this grade" : "Every subject of this grade is added"}
+            onChange={(v) => setDraft(v)}
+            options={addable.map((o) => ({ value: o, label: o }))}
+          />
+        </div>
+        <button type="button" className={btn.white} disabled={!draft} onClick={addSubject}>
+          Add subject
+        </button>
+      </div>
+      {dupe && <p className="text-[12.5px] text-danger">A subject is listed twice.</p>}
+      {badHours && <p className="text-[12.5px] text-danger">Hours are whole numbers.</p>}
+      <div className="flex justify-end gap-2">
+        <button type="button" className={btn.white} disabled={!dirty || pending} onClick={() => setRows(initial)}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className={btn.dark}
+          disabled={!dirty || pending || dupe || badHours}
+          onClick={() =>
+            void run(
+              () =>
+                saveStudentSubjects(
+                  studentId,
+                  rows.map((r) => ({ subject: r.subject, staffId: r.staffId || null, hoursPerMonth: r.hours === "" ? null : Number(r.hours) })),
+                ),
+              { success: "Subjects, teachers and hours saved." },
+            )
+          }
+        >
+          {pending && <span className="spinner" />}
+          Save subjects
+        </button>
+      </div>
     </div>
   );
 }

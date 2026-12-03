@@ -136,6 +136,20 @@ export async function deleteStudent(sid: string) {
 export async function addEnrolment(sid: string, courseId: string) {
   return call("POST", `/v1/students/${id(sid)}/enrolments`, { courseId: id(courseId) });
 }
+/** The student's subjects and the teacher for each (replaces the list). */
+export async function saveStudentSubjects(sid: string, subjects: { subject: string; staffId: string | null; hoursPerMonth?: number | null }[]) {
+  return call("PUT", `/v1/students/${id(sid)}/subjects`, {
+    subjects: subjects.map((s) => ({ subject: s.subject, staffId: s.staffId ? id(s.staffId) : null, hoursPerMonth: s.hoursPerMonth ?? null })),
+  });
+}
+/** Gives a teacher with no login a sign-in: the email is their username and a temporary password is emailed. */
+export async function giveStaffLogin(staffId: string, email: string) {
+  return call("POST", `/v1/staff/${id(staffId)}/login`, { email });
+}
+/** Admin: adds a student (no registration). Courses are enrolled and this month's fee is created. */
+export async function addStudent(body: Record<string, unknown>) {
+  return call<{ id: string; code: string }>("POST", "/v1/students", body);
+}
 export async function removeEnrolment(sid: string, enrolmentId: string) {
   return call("DELETE", `/v1/students/${id(sid)}/enrolments/${id(enrolmentId)}`);
 }
@@ -156,8 +170,12 @@ export async function cancelTeachingRequest() {
 export async function decideTeachingChange(rid: string, approve: boolean, note = "") {
   return call("POST", `/v1/approvals/teaching/${id(rid)}/${approve ? "approve" : "reject"}`, approve ? {} : { note });
 }
-export async function saveTimetable(sid: string, rows: { key: string; days: number[]; startTime: string; endTime: string; room: string }[]) {
-  return call("PUT", `/v1/staff/${id(sid)}/timetable`, { rows });
+/** One timing of a subject: the weekdays it is on (0 = Sunday … 6 = Saturday), "HH:MM" times, and the room. */
+export type TimingInput = { days: number[]; startTime: string; endTime: string; room: string };
+
+/** Sets one subject's timetable for a teacher. An empty `blocks` list takes it off the timetable. */
+export async function saveClassTimetable(sid: string, key: string, blocks: TimingInput[]) {
+  return call<{ times: number }>("PUT", `/v1/staff/${id(sid)}/timetable`, { key, blocks });
 }
 export async function resetStaffPassword(sid: string) {
   return call<{ sentTo: string }>("POST", `/v1/staff/${id(sid)}/reset-password`);

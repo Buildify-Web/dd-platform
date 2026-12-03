@@ -1,8 +1,8 @@
 import type { AsideContent } from "@/components/auth/AuthAside";
 
 /**
- * Right-panel copy for each auth screen, as in the designs. The activity cards are
- * illustrations of what the portal does (sample figures), never live data.
+ * Right-panel copy for each auth screen. Before sign-in there is no live data to show, so the
+ * activity cards only describe what the portal does. They contain no figures about the institute.
  */
 export const asides = {
   chooseRole: {
@@ -15,8 +15,8 @@ export const asides = {
     ),
     body: "Approvals, attendance, fees and class updates for every grade, with each role seeing only what it should.",
     items: [
-      { title: "Attendance synced from RFID · Gate 1", detail: "Evening session · 184 check-ins", status: "syncing" },
-      { title: "Fee reminders sent to 73 parents", detail: "10 Nov · automatic", status: "done" },
+      { title: "Attendance from RFID check-in", detail: "Recorded for every session", status: "syncing" },
+      { title: "Fee reminders", detail: "Sent on the 10th, 20th and last day", status: "done" },
     ],
   },
   adminLogin: {
@@ -28,16 +28,16 @@ export const asides = {
       { src: "/auth/dd-family-team.webp", alt: "The Dynamic Donalds family" },
     ],
     items: [
-      { title: "16 registrations waiting for review", detail: "Parents and staff", status: "syncing" },
-      { title: "November fees generated", detail: "204 students · ₹7,10,000", status: "done" },
+      { title: "Registrations to review", detail: "Parents and staff, in Approvals", status: "syncing" },
+      { title: "Monthly fees", detail: "Generated for active students", status: "done" },
     ],
   },
   staffLogin: {
     title: "Teach, track and update in one place.",
     body: "Mark attendance, post class updates, share homework and notify parents of your own classes.",
     items: [
-      { title: "Grade 10 · Maths class update", detail: "Due today by 8:00 PM", status: "syncing" },
-      { title: "Attendance marked · 30 / 32", detail: "Evening session", status: "done" },
+      { title: "Class updates", detail: "For your own classes", status: "syncing" },
+      { title: "Attendance", detail: "Mark each session", status: "done" },
     ],
   },
   activate: {
@@ -51,14 +51,14 @@ export const asides = {
     body: "Your login details are emailed once admin approves your registration. Activate once, then sign in any time.",
     items: [
       { title: "Registration approved by admin", detail: "Login details emailed", status: "syncing" },
-      { title: "Classes assigned", detail: "Grade 9–10 · Maths", status: "done" },
+      { title: "Classes assigned", detail: "Set by admin", status: "done" },
     ],
   },
   forgot: {
     title: "Locked out? Back in two minutes",
     body: "Reset links are single-use, expire quickly and every reset is recorded in the audit log.",
     items: [
-      { title: "Reset link sent to l•••@email.com", detail: "Expires in 30 minutes", status: "syncing" },
+      { title: "Reset link sent to your email", detail: "Single use, expires quickly", status: "syncing" },
       { title: "Other sessions signed out", detail: "After password change", status: "done" },
     ],
   },

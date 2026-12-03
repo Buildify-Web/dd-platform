@@ -1,5 +1,5 @@
 import { emailSchema } from "@dd/shared/auth";
-import { addressSchema, dobSchema, GENDERS, LEARNING_MODES, longTextSchema, mobileSchema, personNameSchema, schoolSchema, SESSION_TYPES } from "@dd/shared/domain";
+import { addressSchema, BOARDS, dobSchema, GENDERS, LEARNING_MODES, longTextSchema, mobileSchema, personNameSchema, schoolSchema, SESSION_TYPES, staffSubjectSchema } from "@dd/shared/domain";
 import * as z from "zod";
 import { zId } from "../../middleware/validate";
 import { zGrade } from "../common";
@@ -17,6 +17,10 @@ export const studentRegistrationData = z
     courseIds: z.array(zId).min(1, { error: "Choose at least one course." }).max(12),
     learningMode: z.enum(LEARNING_MODES),
     sessionType: z.enum(SESSION_TYPES),
+    // Board the student studies under. The website form requires it; older app submissions may not have it.
+    board: z.enum(BOARDS).optional(),
+    /** Subjects picked in each course, by course id. Omitted by app submissions: subjects are then added later. */
+    subjectsByCourse: z.record(zId, z.array(z.string().trim().min(1).max(60)).max(20)).optional(),
     // Added with the website registration form. Optional so older app submissions still validate.
     schoolName: schoolSchema.optional(),
     dateOfBirth: dobSchema.optional(),
@@ -28,6 +32,8 @@ export type StudentRegistrationData = z.infer<typeof studentRegistrationData>;
 
 /** The website registration form: the same fields, with the new ones required. */
 export const websiteStudentRegistrationData = studentRegistrationData.extend({
+  board: z.enum(["CBSE", "STATE_BOARD"], { error: "Choose the board." }),
+  subjectsByCourse: z.record(zId, z.array(z.string().trim().min(1).max(60)).max(20), { error: "Choose the subjects." }),
   schoolName: schoolSchema,
   dateOfBirth: dobSchema,
   gender: z.enum(GENDERS, { error: "Choose the student's gender." }),
@@ -41,7 +47,7 @@ export const staffRegistrationData = z
     mobile: mobileSchema,
     email: emailSchema,
     address: addressSchema.optional().default(""),
-    subject: z.string().trim().max(60).optional().default(""),
+    subject: staffSubjectSchema.optional().default(""),
   })
   .strict();
 export type StaffRegistrationData = z.infer<typeof staffRegistrationData>;

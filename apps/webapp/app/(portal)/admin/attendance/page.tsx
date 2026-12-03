@@ -5,6 +5,7 @@ import { FilterSelect, ParamSegmented } from "@/components/ui/client";
 import { labelCls, PageHeader } from "@/components/ui/kit";
 import { api, param, qs, type SearchParams } from "@/lib/api";
 import { getMeta, requireAdmin } from "@/lib/portal";
+import { courseOptionLabel } from "@/lib/subjects";
 import { DateFilter } from "@/components/ui/DateFilter";
 
 export const metadata: Metadata = { title: "Mark attendance" };
@@ -38,7 +39,7 @@ export default async function AdminAttendancePage({ searchParams }: { searchPara
           <p className={labelCls}>
             Course <span className="text-danger">*</span>
           </p>
-          <FilterSelect name="courseId" label="Course" value={courseId} options={[{ value: "", label: "All courses" }, ...courses.map((c) => ({ value: c.id, label: c.name }))]} />
+          <FilterSelect name="courseId" label="Course" value={courseId} options={[{ value: "", label: "All courses" }, ...courses.map((c) => ({ value: c.id, label: courseOptionLabel(c, grade) }))]} />
         </div>
         <div>
           <p className={labelCls}>Session</p>

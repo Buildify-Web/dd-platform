@@ -10,6 +10,7 @@ import { WhyChoose } from "@/components/home/WhyChoose";
 import { site } from "@/lib/site";
 import { testimonials } from "@/content/people";
 import { reviewerInitials, withReviewPhotos } from "@/lib/review-photos";
+import { getGradeBands } from "@/lib/courses";
 
 /** Real Google reviewers (content/people.ts); photo when dropped into public/images/reviews, else initials. */
 const trustTones = ["bg-brand text-white", "bg-sun text-ink", "bg-ink text-sun", "bg-sage text-brand"];
@@ -49,8 +50,9 @@ function HeroArt() {
   );
 }
 
-export default function HomePage() {
+export default async function HomePage() {
   const trustReviewers = withReviewPhotos(testimonials.slice(0, 4));
+  const bands = await getGradeBands();
   return (
     <>
       <HeroFrame>
@@ -120,7 +122,7 @@ export default function HomePage() {
 
       <section className="overflow-hidden py-16 md:py-20">
         <Container>
-          <StagesCarousel />
+          <StagesCarousel bands={bands} />
         </Container>
       </section>
 

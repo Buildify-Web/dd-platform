@@ -9,7 +9,7 @@ import { actor, portalUser } from "../../middleware/auth";
 import { parseBody, parseQuery, zDate, zId } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { notifyParents } from "../../services/notify";
-import { assertClassAccess, classStudentsWhere } from "../../services/scope";
+import { assertClassAccess, classStudentsWhere, teacherOf } from "../../services/scope";
 import { getSettings } from "../../services/settings";
 import { zGrade, zOptionalId } from "../common";
 
@@ -45,7 +45,7 @@ attendanceRouter.get("/sheet", async (req, res) => {
   if (q.courseId) await assertClassAccess(a, { grade: q.grade, courseId: q.courseId });
   if (q.date > todayIst()) throw badRequest("Attendance can't be marked for a future date.");
   const session = await resolveSession(q.grade, q.session);
-  const where = q.courseId ? classStudentsWhere({ grade: q.grade, courseId: q.courseId }) : { status: "ACTIVE" as const, grade: q.grade };
+  const where = q.courseId ? classStudentsWhere({ grade: q.grade, courseId: q.courseId }, teacherOf(a)) : { status: "ACTIVE" as const, grade: q.grade };
   const students = await db().student.findMany({ where, orderBy: [{ rollNo: "asc" }, { name: "asc" }], select: { id: true, name: true, rollNo: true } });
   const ids = students.map((s) => s.id);
   const date = dbDate(q.date);
@@ -110,7 +110,7 @@ attendanceRouter.put("/sheet", async (req, res) => {
   const session = await resolveSession(body.grade, body.session);
   if (session !== body.session) throw badRequest(`${gradeLabel(body.grade)} uses ${sessionsForGrade(body.grade).map(sessionLabel).join(" / ")} attendance.`);
 
-  const where = body.courseId ? classStudentsWhere({ grade: body.grade, courseId: body.courseId }) : { status: "ACTIVE" as const, grade: body.grade };
+  const where = body.courseId ? classStudentsWhere({ grade: body.grade, courseId: body.courseId }, teacherOf(a)) : { status: "ACTIVE" as const, grade: body.grade };
   const allowed = new Set((await db().student.findMany({ where, select: { id: true } })).map((s) => s.id));
   const entries = body.entries.filter((e) => allowed.has(e.studentId));
   if (entries.length !== body.entries.length) throw forbidden("Some students aren't in this class.");

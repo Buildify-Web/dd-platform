@@ -23,9 +23,15 @@ import { createSession, sessionEndsAt } from "./sessions";
 const MIN = 60_000;
 const toPortalEnum = (p: Portal): SessionPortal => (p === "admin" ? "ADMIN" : "STAFF");
 
+/** The sign-in email. Only accounts with a login have one: a roster teacher gets one when given a login. */
+export const emailOf = (u: { email: string | null }): string => {
+  if (!u.email) throw new Error("This account has no sign-in email yet.");
+  return u.email;
+};
+
 export const publicUser = (u: User): AuthUser => ({
   id: u.id,
-  email: u.email,
+  email: u.email ?? "", // teachers with no login never sign in, so this is never shown to them
   name: u.name,
   role: u.role,
   isMainAdmin: u.isMainAdmin,
@@ -265,7 +271,7 @@ export async function completeActivation(input: { ticket: string; password: stri
   await recordAuthEvent("ACTIVATION_COMPLETED", ctx, { userId: user.id, email: user.email });
 
   const portal = portalForRole(user.role);
-  void sendEmail(passwordChangedEmail({ to: user.email, name: user.name, at: now, activated: true, signInUrl: `${env().PORTAL_URL}/login/${portal}` }));
+  void sendEmail(passwordChangedEmail({ to: emailOf(user), name: user.name, at: now, activated: true, signInUrl: `${env().PORTAL_URL}/login/${portal}` }));
   return { email: user.email, portal };
 }
 
@@ -307,7 +313,7 @@ export async function processPasswordHelp(email: string, ctx: ClientContext) {
     ]);
     await recordAuthEvent("PASSWORD_RESET_REQUESTED", ctx, { userId: user.id, email });
     await sendEmail(
-      passwordResetEmail({ to: user.email, name: user.name, resetUrl: `${e.PORTAL_URL}/reset-password?token=${token}`, expiresInMinutes: e.RESET_TOKEN_MINUTES }),
+      passwordResetEmail({ to: emailOf(user), name: user.name, resetUrl: `${e.PORTAL_URL}/reset-password?token=${token}`, expiresInMinutes: e.RESET_TOKEN_MINUTES }),
     );
     return;
   }
@@ -338,7 +344,7 @@ export async function issueTemporaryPassword(user: User, ctx: ClientContext, opt
   ]);
   await recordAuthEvent(opts.resent ? "ACTIVATION_RESENT" : "ACCOUNT_INVITED", ctx, { userId: user.id, email: user.email });
   const sent = await sendEmail(
-    accountInviteEmail({ to: user.email, name: user.name, role: user.role, temporaryPassword, expiresAt, activateUrl: `${e.PORTAL_URL}/activate`, resent: opts.resent }),
+    accountInviteEmail({ to: emailOf(user), name: user.name, role: user.role, temporaryPassword, expiresAt, activateUrl: `${e.PORTAL_URL}/activate`, resent: opts.resent }),
   );
   return { temporaryPassword, expiresAt, sent };
 }
@@ -349,7 +355,7 @@ export async function inspectResetToken(raw: string, ctx: ClientContext) {
   if (!hit.ok) throw rateLimited(hit.retryAfter);
   const token = await findLiveToken(raw, "PASSWORD_RESET");
   if (!token) throw linkInvalid("PASSWORD_RESET");
-  return { email: maskEmail(token.user.email), expiresAt: token.expiresAt.toISOString() };
+  return { email: maskEmail(emailOf(token.user)), expiresAt: token.expiresAt.toISOString() };
 }
 
 /** Saves the new password, burns the link and signs out every session. */
@@ -387,7 +393,7 @@ export async function resetPassword(input: { token: string; password: string }, 
   await recordAuthEvent("PASSWORD_RESET_COMPLETED", ctx, { userId: user.id, email: user.email, reason: `SESSIONS_REVOKED_${revoked.count}` });
 
   const portal = portalForRole(user.role);
-  void sendEmail(passwordChangedEmail({ to: user.email, name: user.name, at: now, activated: false, signInUrl: `${e.PORTAL_URL}/login/${portal}` }));
+  void sendEmail(passwordChangedEmail({ to: emailOf(user), name: user.name, at: now, activated: false, signInUrl: `${e.PORTAL_URL}/login/${portal}` }));
   return { email: user.email, portal, sessionsSignedOut: revoked.count };
 }
 

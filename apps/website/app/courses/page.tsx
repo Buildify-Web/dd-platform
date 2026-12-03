@@ -3,12 +3,13 @@ import { HeroFrame, PageHero } from "@/components/HeroFrame";
 import { CtaBand } from "@/components/CtaBand";
 import { Container, PillButton } from "@/components/ui";
 import { Home, Laptop, User, Users } from "@/components/icons";
-import { gradeBands, type GradeBand } from "@/content/courses";
+import type { FeeBandId } from "@/content/grade-fees";
+import { getFeeBands } from "@/lib/courses";
 import { GradeTabs } from "./GradeTabs";
 
 export const metadata: Metadata = {
   title: "Courses",
-  description: "Courses for every grade and goal — Pre-KG to Grade 12 tuition, Olympiad, Spell Bee and Phonics.",
+  description: "Courses for every grade and goal — LKG to Grade 12 tuition, Olympiad and Spell Bee, with subjects and fees for each grade.",
 };
 
 const modes = [
@@ -46,12 +47,13 @@ const modes = [
   },
 ];
 
-const validIds = new Set<GradeBand["id"]>(["foundation", "9-10", "11-12"]);
+const validIds = new Set<FeeBandId>(["foundation", "9-10", "11-12"]);
 
 export default async function CoursesPage({ searchParams }: { searchParams: Promise<{ grade?: string | string[] }> }) {
   const { grade } = await searchParams;
   const g = typeof grade === "string" ? grade : undefined;
-  const initial: GradeBand["id"] = g && validIds.has(g as GradeBand["id"]) ? (g as GradeBand["id"]) : "foundation";
+  const initial: FeeBandId = g && validIds.has(g as FeeBandId) ? (g as FeeBandId) : "foundation";
+  const bands = await getFeeBands();
 
   return (
     <>
@@ -74,7 +76,7 @@ export default async function CoursesPage({ searchParams }: { searchParams: Prom
 
       <section className="py-16 md:py-20">
         <Container>
-          <GradeTabs bands={gradeBands} initial={initial} />
+          <GradeTabs bands={bands} initial={initial} />
         </Container>
       </section>
 

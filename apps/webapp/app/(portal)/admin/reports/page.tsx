@@ -1,4 +1,4 @@
-import { formatINR, GRADES, gradeLabel, istDate } from "@dd/shared/domain";
+import { formatINR, GRADES, gradeLabel, istDate, teachingView } from "@dd/shared/domain";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { FilterSelect } from "@/components/ui/client";
@@ -7,6 +7,7 @@ import { btn, Card, cx, Empty, PageHeader, Pill, PillTabs, StatCard, StatGrid, T
 import { api, param, qs, type SearchParams } from "@/lib/api";
 import { addDays } from "@/lib/date-utils";
 import { getMeta, requireAdmin } from "@/lib/portal";
+import { courseOptionLabel } from "@/lib/subjects";
 
 export const metadata: Metadata = { title: "Reports" };
 
@@ -51,9 +52,6 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
         crumb="Finance / Reports"
         actions={
           <>
-            <a href={exp("csv")} className={btn.white}>
-              Download CSV
-            </a>
             <a href={exp("xlsx")} className={btn.dark}>
               Download Excel
             </a>
@@ -72,7 +70,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
               </>
             )}
             <FilterSelect name="grade" label="Grade" className="w-[140px]" clear={["courseId"]} value={f.grade} options={[{ value: "", label: "All grades" }, ...GRADES.map((g) => ({ value: g, label: gradeLabel(g) }))]} />
-            {(tab.key === "attendance" || tab.key === "homework") && <FilterSelect name="courseId" label="Course" className="w-[150px]" value={f.courseId} options={[{ value: "", label: "All courses" }, ...courses.map((c) => ({ value: c.id, label: c.name }))]} />}
+            {(tab.key === "attendance" || tab.key === "homework") && <FilterSelect name="courseId" label="Course" className="w-[150px]" value={f.courseId} options={[{ value: "", label: "All courses" }, ...(tab.key === "homework" ? teachingView(courses) : courses).map((c) => ({ value: c.id, label: courseOptionLabel(c, f.grade) }))]} />}
           </div>
         </div>
       </Card>

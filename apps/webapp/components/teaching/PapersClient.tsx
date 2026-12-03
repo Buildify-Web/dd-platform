@@ -7,6 +7,7 @@ import { ActionButton, Dialog, Field, SelectBox, useAction } from "@/components/
 import { btn, inputCls } from "@/components/ui/kit";
 import { activatePaper, classStudents, deactivatePaper, deletePaper, uploadPaper } from "@/lib/actions";
 import type { ClassInfo, CourseLite } from "@/lib/portal";
+import { courseLabel, subjectsFor } from "@/lib/subjects";
 import { UploadField, type Uploaded } from "./UploadField";
 
 export function PaperActions({ id, fileId, status, admin, mine, title }: { id: string; fileId: string | null; status: string; admin: boolean; mine: boolean; title: string }) {
@@ -46,7 +47,7 @@ export function PaperActions({ id, fileId, status, admin, mine, title }: { id: s
 export function UploadPaperButton({ classes, admin, courses }: { classes: ClassInfo[]; admin: boolean; courses: CourseLite[] }) {
   // Admin may pick any grade + course + subject; staff pick one of their classes.
   const options = admin
-    ? courses.flatMap((c) => c.grades.flatMap((g) => (c.subjects.length ? c.subjects : [""]).map((s) => ({ key: `${g}.${c.id}.${s}`, label: `${gradeLabel(g)} · ${s || c.name}`, grade: g, courseId: c.id, subject: s }))))
+    ? courses.flatMap((c) => c.grades.flatMap((g) => (subjectsFor(c, g).length ? subjectsFor(c, g) : [""]).map((s) => ({ key: `${g}.${c.id}.${s}`, label: `${gradeLabel(g)} · ${s || courseLabel(c)}`, grade: g, courseId: c.id, subject: s }))))
     : classes.map((c) => ({ key: c.key, label: c.label, grade: c.grade, courseId: c.courseId, subject: c.subject }));
   const [open, setOpen] = useState(false);
   const [file, setFile] = useState<Uploaded | null>(null);

@@ -12,10 +12,11 @@ import { announcementsRouter, notificationsRouter } from "./modules/announcement
 import { approvalsRouter, myLeaveRouter, publicRegistrationsRouter } from "./modules/approvals/routes";
 import { websiteIntakeRouter } from "./modules/approvals/website-intake";
 import { myTeachingRouter } from "./modules/teaching/routes";
+import { myTimetableRouter } from "./modules/timetable/routes";
 import { attendanceRouter } from "./modules/attendance/routes";
 import { authRouter } from "./modules/auth/routes";
 import { contentRouter, enquiryIntakeRouter, publicContentRouter } from "./modules/content/routes";
-import { competitionsRouter, coursesRouter } from "./modules/courses/routes";
+import { competitionsRouter, coursesRouter, publicCoursesRouter } from "./modules/courses/routes";
 import { dashboardRouter } from "./modules/dashboard/routes";
 import { feesRouter, paymentsRouter } from "./modules/fees/routes";
 import { filesRouter, publicFilesRouter } from "./modules/files/routes";
@@ -91,6 +92,7 @@ export function createApp() {
   app.use("/v1/approvals", approvalsRouter);
   app.use("/v1/leave/mine", myLeaveRouter);
   app.use("/v1/me/teaching", myTeachingRouter);
+  app.use("/v1/me/timetable", myTimetableRouter);
   app.use("/v1/students", studentsRouter);
   app.use("/v1/staff", staffRouter);
   app.use("/v1/courses", coursesRouter);
@@ -117,6 +119,7 @@ export function createApp() {
   // Devices, website and mobile-app intake (no portal session).
   app.use("/v1/public/files", publicFilesRouter);
   app.use("/v1/public/content", publicContentRouter);
+  app.use("/v1/public/courses", publicCoursesRouter);
   app.use("/v1/public/registrations", publicRegistrationsRouter);
   app.use("/v1/public/intake", websiteIntakeRouter);
   app.use(["/enquiries", "/v1/enquiries"], enquiryIntakeRouter);

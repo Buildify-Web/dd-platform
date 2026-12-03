@@ -6,7 +6,9 @@ WORKDIR /repo
 FROM base AS build
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml turbo.json ./
 COPY apps/website/package.json apps/website/
+COPY packages/shared/package.json packages/shared/
 RUN pnpm install --frozen-lockfile --filter @dd/website...
+COPY packages/shared packages/shared
 COPY apps/website apps/website
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter @dd/website build

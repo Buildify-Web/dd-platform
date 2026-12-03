@@ -14,21 +14,29 @@ type Data = {
   }[];
 };
 
-/** Design: "My students" (Main menu). Only students in the teacher's classes. */
+/**
+ * Design: "My students" (Main menu). Only the students the admin has named to this teacher for a subject,
+ * grouped by grade and subject. Each group is one tab and shows how many students are named to the teacher.
+ */
 export async function MyStudents({ searchParams }: { searchParams: SearchParams }) {
   await requireStaff("/staff/students");
   const sp = await searchParams;
   const d = await api<Data>("/v1/students/mine", "staff");
-  const cls = d.classes.find((c) => c.key === param(sp.class)) ?? d.classes[0];
+  // Only groups with students are shown: a class with nobody named to this teacher has nothing to list.
+  const groups = d.classes.filter((c) => c.students.length > 0);
+  const cls = groups.find((c) => c.key === param(sp.class)) ?? groups[0];
   const q = param(sp.q).toLowerCase();
   const list = (cls?.students ?? []).filter((s) => !q || s.name.toLowerCase().includes(q));
-  const tabs = d.classes.map((c) => ({ key: c.key, label: c.label, studentCount: c.students.length }));
+  const tabs = groups.map((c) => ({ key: c.key, label: c.label, studentCount: c.students.length }));
   return (
     <>
       <PageHeader title="My students" crumb="Main menu" />
+      <p className="mb-4 text-[13.5px] text-ink-soft">
+        Only the students the admin has assigned to you, subject by subject. You won&rsquo;t see students who are assigned to another teacher.
+      </p>
       {!cls ? (
         <Card>
-          <Empty title="No classes assigned yet">Admin assigns your grades and courses. Then your students appear here.</Empty>
+          <Empty title="No students assigned to you yet">The admin assigns each student&rsquo;s subject to a teacher. Students appear here once they are assigned to you.</Empty>
         </Card>
       ) : (
         <>

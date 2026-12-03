@@ -1,92 +1,214 @@
 import type { Grade, Prisma } from "@dd/db";
-import { gradeLabel, gradeNumber } from "@dd/shared/domain";
+import { courseClassName, gradeLabel, gradeNumber, teachingCourseIdFor, teachingView } from "@dd/shared/domain";
 import { db } from "../lib/db";
-import { forbidden, notFound } from "../lib/errors";
+import { badRequest, forbidden, notFound } from "../lib/errors";
 import type { Actor } from "../middleware/auth";
 
 /**
  * Teacher scoping (scope §6.2: "Teachers see only students that match their assignments").
- * A "class" is grade + course (+ an optional subject inside the course, "" = whole course).
+ *
+ * A "class" is one of two things:
+ *  - a subject class: grade + subject (e.g. Grade 10 · English). It is keyed by one course, the
+ *    course that teaches the subject for that grade (`teachingCourseIdFor`). Its students are every
+ *    active student of that grade enrolled in ANY course teaching the subject, so CBSE and State
+ *    board students share one class and the subject is never listed twice.
+ *  - a course class: grade + course with subject "" (Olympiad & Spell Bee, one-to-one). Its students
+ *    are the students enrolled in that course.
+ *
  * Admin can act on any class; staff only on classes in their TeachingAssignment rows.
+ *
+ * Students a staff login sees are only the students named to that teacher (StudentSubject.staffId for
+ * the subject). A teacher's class is their named students in it (`classStudentsWhere(c, staffId)`), and a
+ * student nobody is named for is not shown to any teacher. Admin sees every student of a class.
  */
 export type ClassRef = { grade: Grade; courseId: string; subject: string };
+/** One time block of a class: weekday (0 = Sunday … 6 = Saturday), "16:30" times, room. */
+export type ClassSlot = { id: string; day: number; startTime: string; endTime: string; room: string | null };
 export type ClassInfo = ClassRef & {
   key: string;
   label: string;
   courseName: string;
   studentCount: number;
-  days: number[];
-  startTime: string | null;
-  endTime: string | null;
-  room: string | null;
+  slots: ClassSlot[];
 };
 
 export const classKey = (c: ClassRef) => `${c.grade}.${c.courseId}.${c.subject}`;
 export const classLabel = (grade: Grade, courseName: string, subject: string) => `${gradeLabel(grade)} · ${subject || courseName}`;
 
-/** Prisma filter: active students of a class (grade + active enrolment in the course). */
-export const classStudentsWhere = (c: Pick<ClassRef, "grade" | "courseId">): Prisma.StudentWhereInput => ({
+/** The enrolments that make a student a member of the class (see the file comment). */
+export const classEnrolmentWhere = (c: Pick<ClassRef, "grade" | "courseId"> & { subject?: string }): Prisma.EnrolmentWhereInput =>
+  c.subject ? { endedAt: null, course: { gradeSubjects: { path: [c.grade], array_contains: c.subject } } } : { endedAt: null, courseId: c.courseId };
+
+/**
+ * Prisma filter: the active students a teacher is named for (StudentSubject.staffId), optionally only in one
+ * grade and subject. This is the only way a staff login sees a student: a student with no named teacher for a
+ * subject is nobody's student until admin names one.
+ */
+export const assignedStudentsWhere = (staffId: string, c?: { grade?: Grade; subject?: string }): Prisma.StudentWhereInput => ({
   status: "ACTIVE",
-  grade: c.grade,
-  enrolments: { some: { courseId: c.courseId, endedAt: null } },
+  ...(c?.grade ? { grade: c.grade } : {}),
+  subjects: { some: { staffId, ...(c?.subject ? { subject: c.subject } : {}) } },
 });
 
-/** The staff member's classes with student counts and timetable. */
+/**
+ * Prisma filter: active students of a class (grade + an enrolment that belongs to the class).
+ * With `staffId` (a teacher, not admin), the class holds only that teacher's assigned students: for a subject
+ * class, the students named to them for the subject; for a course class, the enrolled students named to them
+ * for any subject.
+ */
+export const classStudentsWhere = (c: Pick<ClassRef, "grade" | "courseId"> & { subject?: string }, staffId?: string): Prisma.StudentWhereInput => {
+  if (!staffId) return { status: "ACTIVE", grade: c.grade, enrolments: { some: classEnrolmentWhere(c) } };
+  if (c.subject) return assignedStudentsWhere(staffId, { grade: c.grade, subject: c.subject });
+  return { ...assignedStudentsWhere(staffId, { grade: c.grade }), enrolments: { some: classEnrolmentWhere(c) } };
+};
+
+/** The staff id to narrow a class by, or undefined for admin (who sees every student of a class). */
+export const teacherOf = (a: Actor) => (a.isAdmin ? undefined : a.id);
+
+/** Courses that are not archived, with their grade subject lists (the catalogue the class rules read). */
+async function activeCatalog() {
+  const courses = await db().course.findMany({ where: { archivedAt: null }, select: { id: true, name: true, category: true, pricing: true, grades: true, gradeSubjects: true } });
+  return courses.map((c) => ({ ...c, gradeSubjects: (c.gradeSubjects ?? {}) as Record<string, string[]> }));
+}
+
+/** Grade and subject pairs a teacher is named for on the roster, among active students. */
+async function namedSubjects(staffId: string): Promise<{ grade: Grade; subject: string }[]> {
+  const rows = await db().studentSubject.findMany({ where: { staffId, student: { status: "ACTIVE" } }, select: { subject: true, student: { select: { grade: true } } } });
+  const seen = new Map<string, { grade: Grade; subject: string }>();
+  for (const r of rows) seen.set(`${r.student.grade}|${r.subject}`, { grade: r.student.grade, subject: r.subject });
+  return [...seen.values()];
+}
+
+/**
+ * The staff member's classes with student counts and timetable. A class is a teaching assignment (the admin's
+ * grade and subject, with its timetable), or a grade and subject the teacher is named for on the roster, so a
+ * named teacher always has their class. One entry per class, however many rows point at it.
+ */
 export async function staffClasses(staffId: string): Promise<ClassInfo[]> {
   const rows = await db().teachingAssignment.findMany({
     where: { staffId, course: { archivedAt: null } },
-    include: { course: { select: { name: true } } },
+    include: { course: { select: { name: true, category: true, pricing: true } }, slots: { orderBy: [{ day: "asc" }, { startTime: "asc" }] } },
   });
+  const catalog = await activeCatalog();
+  const refs: (ClassRef & { courseName: string; slots: ClassSlot[] })[] = rows.map((r) => ({
+    grade: r.grade,
+    courseId: r.courseId,
+    subject: r.subject,
+    courseName: r.subject ? r.course.name : courseClassName(r.course),
+    slots: r.slots.map((s) => ({ id: s.id, day: s.day, startTime: s.startTime, endTime: s.endTime, room: s.room })),
+  }));
+  for (const n of await namedSubjects(staffId)) {
+    if (refs.some((r) => r.grade === n.grade && r.subject === n.subject)) continue;
+    const courseId = teachingCourseIdFor(catalog, n.grade, n.subject);
+    const course = catalog.find((c) => c.id === courseId);
+    if (courseId && course) refs.push({ grade: n.grade, courseId, subject: n.subject, courseName: course.name, slots: [] });
+  }
+  const seen = new Set<string>();
   const out: ClassInfo[] = [];
-  for (const r of rows) {
-    const studentCount = await db().student.count({ where: classStudentsWhere(r) });
-    out.push({
-      grade: r.grade,
-      courseId: r.courseId,
-      subject: r.subject,
-      key: classKey(r),
-      label: classLabel(r.grade, r.course.name, r.subject),
-      courseName: r.course.name,
-      studentCount,
-      days: r.days,
-      startTime: r.startTime,
-      endTime: r.endTime,
-      room: r.room,
-    });
+  for (const r of refs) {
+    const key = classKey(r);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const studentCount = await db().student.count({ where: classStudentsWhere(r, staffId) });
+    out.push({ grade: r.grade, courseId: r.courseId, subject: r.subject, key, label: classLabel(r.grade, r.courseName, r.subject), courseName: r.courseName, studentCount, slots: r.slots });
   }
   // Highest grade first (matches the designs: Grade 10 · Maths, Grade 9 · Maths, Grade 9 · Science).
   return out.sort((a, b) => gradeNumber(b.grade) - gradeNumber(a.grade) || a.label.localeCompare(b.label));
 }
 
-/** Every class for admin (every published course × its grades), with counts. */
+/** The classes a teacher works in: only the ones with students named to them. Teacher screens use this list. */
+export async function teacherClasses(staffId: string): Promise<ClassInfo[]> {
+  return (await staffClasses(staffId)).filter((c) => c.studentCount > 0);
+}
+
+/** Students a teacher is named for, each counted once across subjects. */
+export async function teacherStudentCount(staffId: string): Promise<number> {
+  return db().student.count({ where: assignedStudentsWhere(staffId) });
+}
+
+/**
+ * The attendance groups a teacher marks: each grade and course that their named students are enrolled in,
+ * with how many of those students are the teacher's. Attendance is recorded per course, so a State board
+ * student named to the teacher is marked under the State board course.
+ */
+export async function teacherAttendanceGroups(staffId: string): Promise<{ grade: Grade; courseId: string; studentCount: number }[]> {
+  const enrolments = await db().enrolment.findMany({ where: { endedAt: null, student: assignedStudentsWhere(staffId) }, select: { courseId: true, student: { select: { grade: true } } } });
+  const keys = new Map<string, { grade: Grade; courseId: string }>();
+  for (const e of enrolments) keys.set(`${e.student.grade}.${e.courseId}`, { grade: e.student.grade, courseId: e.courseId });
+  const groups = [...keys.values()];
+  const counts = await Promise.all(groups.map((g) => db().student.count({ where: classStudentsWhere(g, staffId) })));
+  return groups.map((g, i) => ({ ...g, studentCount: counts[i]! })).filter((g) => g.studentCount > 0);
+}
+
+/** Every class for admin: each grade's subjects once, and each course with no subject list as a whole. */
 export async function allClasses(): Promise<ClassInfo[]> {
-  const courses = await db().course.findMany({ where: { archivedAt: null }, orderBy: { name: "asc" } });
+  const view = teachingView(await activeCatalog());
   const out: ClassInfo[] = [];
-  for (const c of courses) {
+  for (const c of view) {
     for (const grade of c.grades) {
-      const studentCount = await db().student.count({ where: classStudentsWhere({ grade, courseId: c.id }) });
-      out.push({ grade, courseId: c.id, subject: "", key: classKey({ grade, courseId: c.id, subject: "" }), label: classLabel(grade, c.name, ""), courseName: c.name, studentCount, days: [], startTime: null, endTime: null, room: null });
+      const subjects = c.gradeSubjects[grade] ?? [];
+      const targets = subjects.length ? subjects : [""];
+      for (const subject of targets) {
+        const ref = { grade: grade as Grade, courseId: c.id, subject };
+        const courseName = subject ? c.name : courseClassName(c);
+        const studentCount = await db().student.count({ where: classStudentsWhere(ref) });
+        out.push({ ...ref, key: classKey(ref), label: classLabel(ref.grade, courseName, subject), courseName, studentCount, slots: [] });
+      }
     }
   }
   return out.sort((a, b) => gradeNumber(b.grade) - gradeNumber(a.grade) || a.label.localeCompare(b.label));
 }
 
-/** Throws 403 unless the actor may act on this class. */
-export async function assertClassAccess(a: Actor, c: Pick<ClassRef, "grade" | "courseId">) {
-  const course = await db().course.findUnique({ where: { id: c.courseId }, select: { grades: true, archivedAt: true } });
-  if (!course) throw notFound("That course");
+/**
+ * Throws unless the actor may act on this class. A subject class must use its teaching course
+ * (the one id the class is keyed by). A course class (no subject, e.g. attendance) is open to a teacher
+ * who teaches any subject that course covers in that grade, or who is assigned the course as a whole.
+ */
+export async function assertClassAccess(a: Actor, c: Pick<ClassRef, "grade" | "courseId"> & { subject?: string }) {
+  const catalog = await activeCatalog();
+  const course = catalog.find((x) => x.id === c.courseId);
+  if (!course) {
+    const archived = await db().course.findUnique({ where: { id: c.courseId }, select: { id: true } });
+    throw archived ? badRequest("That course is archived.") : notFound("That course");
+  }
   if (!course.grades.includes(c.grade)) throw forbidden("That course isn't offered for this grade.");
+  const subject = c.subject ?? "";
+  if (subject && teachingCourseIdFor(catalog, c.grade, subject) !== c.courseId) throw badRequest("Choose the class again. Its subject is taught under another course.");
   if (a.isAdmin) return;
-  const ok = await db().teachingAssignment.findFirst({ where: { staffId: a.id, grade: c.grade, courseId: c.courseId }, select: { id: true } });
+  // The teacher's own classes: their teaching assignments and the grades and subjects they are named for.
+  const mine = (await staffClasses(a.id)).filter((m) => m.grade === c.grade);
+  const ok = subject
+    ? mine.some((m) => m.subject === subject)
+    : mine.some((m) => (m.subject ? (course.gradeSubjects as Record<string, string[] | undefined>)[c.grade]?.includes(m.subject) : m.courseId === c.courseId));
   if (!ok) throw forbidden("You're not assigned to this class.");
 }
 
-/** Prisma filter for every student the actor may see (admin: all). */
+/**
+ * Prisma filter for every student the actor may see: admin sees all; a staff login sees only the students
+ * named to them for a subject (assignedStudentsWhere).
+ */
 export async function visibleStudentsWhere(a: Actor): Promise<Prisma.StudentWhereInput> {
   if (a.isAdmin) return {};
-  const rows = await db().teachingAssignment.findMany({ where: { staffId: a.id }, select: { grade: true, courseId: true } });
-  if (!rows.length) return { id: { in: [] } };
-  return { OR: rows.map((r) => ({ grade: r.grade, enrolments: { some: { courseId: r.courseId, endedAt: null } } })) };
+  return assignedStudentsWhere(a.id);
+}
+
+/**
+ * The subjects a teacher teaches (roster): one group per grade and subject, with the active students
+ * in it. Empty when they teach no roster subjects.
+ */
+export async function staffSubjectGroups(staffId: string) {
+  const rows = await db().studentSubject.findMany({
+    where: { staffId, student: { status: "ACTIVE" } },
+    select: { subject: true, student: { select: { id: true, grade: true } } },
+  });
+  const groups = new Map<string, { grade: Grade; subject: string; studentIds: string[] }>();
+  for (const r of rows) {
+    const key = `${r.student.grade}|${r.subject}`;
+    const g = groups.get(key) ?? { grade: r.student.grade, subject: r.subject, studentIds: [] };
+    g.studentIds.push(r.student.id);
+    groups.set(key, g);
+  }
+  return [...groups.values()].sort((a, b) => gradeNumber(b.grade) - gradeNumber(a.grade) || a.subject.localeCompare(b.subject));
 }
 
 export async function assertStudentAccess(a: Actor, studentId: string) {
@@ -96,7 +218,7 @@ export async function assertStudentAccess(a: Actor, studentId: string) {
   if (!found) throw forbidden("This student isn't in your classes.");
 }
 
-/** Student ids of a class (active only). */
-export async function classStudentIds(c: Pick<ClassRef, "grade" | "courseId">) {
-  return (await db().student.findMany({ where: classStudentsWhere(c), select: { id: true } })).map((s) => s.id);
+/** Student ids of a class (active only). With `staffId`, only that teacher's assigned students. */
+export async function classStudentIds(c: Pick<ClassRef, "grade" | "courseId"> & { subject?: string }, staffId?: string) {
+  return (await db().student.findMany({ where: classStudentsWhere(c, staffId), select: { id: true } })).map((s) => s.id);
 }

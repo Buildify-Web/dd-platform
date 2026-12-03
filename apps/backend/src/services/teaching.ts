@@ -1,5 +1,5 @@
 import type { Grade } from "@dd/db";
-import { gradeLabel, isGrade } from "@dd/shared/domain";
+import { gradeLabel, isGrade, isOfferedSubject, teachingCourseIdFor } from "@dd/shared/domain";
 import { db } from "../lib/db";
 import { badRequest } from "../lib/errors";
 
@@ -11,7 +11,8 @@ import { badRequest } from "../lib/errors";
 export type TeachingRow = { grade: Grade; courseId: string; subject: string };
 /** Grouped for the UI: one entry per grade × course; subjects [] = the whole course. */
 export type TeachingSelection = { grade: Grade; courseId: string; subjects: string[] };
-export type CatalogCourse = { id: string; name: string; grades: Grade[]; subjects: string[] };
+/** `gradeSubjects` is the list per grade: a teacher's subjects are checked against the grade they teach. */
+export type CatalogCourse = { id: string; name: string; grades: Grade[]; gradeSubjects: Partial<Record<Grade, string[]>> };
 
 export const rowKey = (r: TeachingRow) => `${r.grade}|${r.courseId}|${r.subject}`;
 
@@ -20,12 +21,16 @@ export async function teachingCatalog(): Promise<CatalogCourse[]> {
   const courses = await db().course.findMany({
     where: { archivedAt: null },
     orderBy: { name: "asc" },
-    select: { id: true, name: true, grades: true, subjects: true },
+    select: { id: true, name: true, grades: true, gradeSubjects: true },
   });
-  return courses;
+  return courses.map((c) => ({ ...c, gradeSubjects: (c.gradeSubjects ?? {}) as CatalogCourse["gradeSubjects"] }));
 }
 
-/** Checks every row against the catalog: the course is offered for the grade, and subjects belong to the course. */
+/**
+ * Checks every row against the catalog: the course is offered for the grade, and a subject is on that
+ * grade's list. A subject is one class, so it is stored under the course that teaches it for the grade
+ * (`teachingCourseIdFor`): a CBSE or State board choice for Grade 10 English both save as the same row.
+ */
 export function validateRows(rows: TeachingRow[], catalog: CatalogCourse[]): TeachingRow[] {
   const byId = new Map(catalog.map((c) => [c.id, c]));
   const out = new Map<string, TeachingRow>();
@@ -35,10 +40,16 @@ export function validateRows(rows: TeachingRow[], catalog: CatalogCourse[]): Tea
     if (!isGrade(r.grade) || !c.grades.includes(r.grade)) {
       throw badRequest(`${c.name} isn't offered for ${isGrade(r.grade) ? gradeLabel(r.grade) : "that grade"}.`, { rows: `${c.name} isn't offered for this grade.` });
     }
-    if (r.subject && !c.subjects.includes(r.subject)) {
-      throw badRequest(`${r.subject} isn't a subject of ${c.name}.`, { rows: `${r.subject} isn't a subject of ${c.name}.` });
+    let courseId = c.id;
+    if (r.subject) {
+      if (!isOfferedSubject(r.grade, r.subject)) {
+        throw badRequest(`${r.subject} isn't taught in ${gradeLabel(r.grade)}.`, { rows: `${r.subject} isn't a subject of this grade.` });
+      }
+      const teaching = teachingCourseIdFor(catalog, r.grade, r.subject);
+      if (!teaching) throw badRequest(`No course teaches ${r.subject} in ${gradeLabel(r.grade)}.`, { rows: `${r.subject} isn't taught in this grade.` });
+      courseId = teaching;
     }
-    out.set(rowKey(r), { grade: r.grade, courseId: c.id, subject: r.subject });
+    out.set(rowKey({ grade: r.grade, courseId, subject: r.subject }), { grade: r.grade, courseId, subject: r.subject });
   }
   return [...out.values()];
 }
@@ -85,7 +96,7 @@ export async function applyRows(staffId: string, wanted: TeachingRow[]) {
   const have = new Set(existing.map(rowKey));
   await db().$transaction([
     db().teachingAssignment.deleteMany({ where: { staffId, id: { in: existing.filter((t) => !keep.has(rowKey(t))).map((t) => t.id) } } }),
-    db().teachingAssignment.createMany({ data: wanted.filter((w) => !have.has(rowKey(w))).map((w) => ({ ...w, staffId, days: [] })) }),
+    db().teachingAssignment.createMany({ data: wanted.filter((w) => !have.has(rowKey(w))).map((w) => ({ ...w, staffId })) }),
   ]);
 }
 

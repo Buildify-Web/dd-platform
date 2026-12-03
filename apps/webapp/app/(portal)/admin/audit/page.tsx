@@ -39,9 +39,6 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
             <DateFilter name="from" label="From" value={f.from} max={f.to} />
             <span className="text-[12.5px] text-muted">to</span>
             <DateFilter name="to" label="To" value={f.to} min={f.from} max={istDate()} />
-            <a href={`/api/export${qs({ src: "audit/export", ...f, format: "csv" })}`} className={btn.dark}>
-              Export CSV
-            </a>
           </>
         }
       />
@@ -58,8 +55,8 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
               <Empty title="Nothing in this range" icon={<IHistory className="size-5" />} />
             </Card>
           ) : (
-            d.days.map((day) => (
-              <section key={day.label} className="mb-4">
+            d.days.map((day, i) => (
+              <section key={`${i}-${day.label}`} className="mb-4">
                 <h2 className="mb-2 px-1 text-[13px] text-muted">{day.label}</h2>
                 <ul className="grid gap-2.5">
                   {day.items.map((e) => (
@@ -95,8 +92,8 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
             <p className="text-[13px] text-white/75">Changes in range</p>
             <p className="mt-1 text-[40px] leading-none font-semibold tabular-nums">{d.week.total}</p>
             <div className="mt-5 flex h-24 items-end gap-2">
-              {d.week.perDay.map((x) => (
-                <div key={x.label} className="flex h-full flex-1 flex-col items-center justify-end">
+              {d.week.perDay.map((x, i) => (
+                <div key={`${i}-${x.label}`} className="flex h-full flex-1 flex-col items-center justify-end">
                   <span className={cx("w-full rounded-md", x.weekend ? "bg-sun" : "bg-sage")} style={{ height: `${Math.max(4, (x.count / max) * 100)}%` }} />
                   <span className="mt-1.5 text-[11px] text-white/70">{x.label}</span>
                 </div>
@@ -120,8 +117,8 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
           </Card>
           <Card title="Most active">
             <ul className="divide-y divide-line">
-              {d.mostActive.map((m) => (
-                <li key={m.name} className="flex items-center justify-between py-2.5 text-[13.5px]">
+              {d.mostActive.map((m, i) => (
+                <li key={`${i}-${m.name}`} className="flex items-center justify-between py-2.5 text-[13.5px]">
                   <span>
                     {m.name}
                     <span className="block text-[12px] text-muted">{m.role}</span>

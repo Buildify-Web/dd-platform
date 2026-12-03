@@ -1,5 +1,5 @@
 import type { FeeStatus, Prisma } from "@dd/db";
-import { FEE_STATUSES, feeStatusLabel, formatINR, gradeLabel, longTextSchema, monthKey, monthLabel, PAYMENT_METHODS, paymentMethodLabel, rupeesSchema } from "@dd/shared/domain";
+import { courseTitle, FEE_STATUSES, feeStatusLabel, formatINR, gradeLabel, longTextSchema, monthKey, monthLabel, PAYMENT_METHODS, paymentMethodLabel, rupeesSchema } from "@dd/shared/domain";
 import { Router } from "express";
 import * as z from "zod";
 import { dbDate, istTime, shortDate, todayIst, ymd } from "../../lib/dates";
@@ -9,7 +9,7 @@ import { parseFormat, sendTable } from "../../lib/export";
 import { actor, adminOnly } from "../../middleware/auth";
 import { idParam, parseBody, parseQuery, zDate, zId, zMonth, zPage, zSearch } from "../../middleware/validate";
 import { audit } from "../../services/audit";
-import { balanceOf, ensureMonth, ensureRecord, recalc, statusChip } from "../../services/fees";
+import { balanceOf, chargeAmount, courseLine, ensureMonth, ensureRecord, recalc, statusChip, studentSubjectNames } from "../../services/fees";
 import { notifyParents } from "../../services/notify";
 import { shortRef, zGrade } from "../common";
 
@@ -46,17 +46,23 @@ feesRouter.get("/", async (req, res) => {
   const q = parseQuery(listQuery, req.query);
   await ensureMonth(q.month);
   const where = recordsWhere(q);
-  const [all, total, rows] = await Promise.all([
+  // The page is ordered by what needs attention: unpaid, part paid, paid, then no fee; then by name.
+  // (The enum's own order would put "No fee" rows first, so the sort is done here.)
+  const [all, ordered] = await Promise.all([
     db().feeRecord.findMany({ where: { month: q.month }, select: { status: true, totalDue: true, paid: true } }),
-    db().feeRecord.count({ where }),
-    db().feeRecord.findMany({
-      where,
-      include: { student: { select: { id: true, name: true, code: true, grade: true, parentName: true, mobile: true, feeRemindersEnabled: true } } },
-      orderBy: [{ status: "desc" }, { student: { name: "asc" } }],
-      skip: (q.page - 1) * PAGE,
-      take: PAGE,
-    }),
+    db().feeRecord.findMany({ where, select: { id: true, status: true, student: { select: { name: true } } } }),
   ]);
+  const rank: Record<FeeStatus, number> = { UNPAID: 0, PARTIAL: 1, PAID: 2, NOT_ALLOCATED: 3 };
+  const sorted = [...ordered].sort((a, b) => rank[a.status] - rank[b.status] || a.student.name.localeCompare(b.student.name));
+  const total = sorted.length;
+  const pageIds = sorted.slice((q.page - 1) * PAGE, q.page * PAGE).map((r) => r.id);
+  const pageRows = pageIds.length
+    ? await db().feeRecord.findMany({
+        where: { id: { in: pageIds } },
+        include: { student: { select: { id: true, name: true, code: true, grade: true, parentName: true, mobile: true, feeRemindersEnabled: true } } },
+      })
+    : [];
+  const rows = pageIds.map((id) => pageRows.find((r) => r.id === id)!);
   const sum = (f: (r: (typeof all)[number]) => number) => all.reduce((t, r) => t + f(r), 0);
   res.json({
     month: q.month,
@@ -68,6 +74,7 @@ feesRouter.get("/", async (req, res) => {
       paid: all.filter((r) => r.status === "PAID").length,
       partial: all.filter((r) => r.status === "PARTIAL").length,
       unpaid: all.filter((r) => r.status === "UNPAID").length,
+      notAllocated: all.filter((r) => r.status === "NOT_ALLOCATED").length,
     },
     total,
     page: q.page,
@@ -110,23 +117,49 @@ feesRouter.get("/export", async (req, res) => {
 async function feeView(studentId: string, month: string) {
   const s = await db().student.findUnique({
     where: { id: studentId },
-    include: { enrolments: { where: { endedAt: null }, include: { course: true } } },
+    include: { enrolments: { where: { endedAt: null }, include: { course: true }, orderBy: { startedAt: "asc" } } },
   });
   if (!s) throw notFound("That student");
   if (month <= monthKey() && s.enrolments.length) await ensureRecord(studentId, month);
-  const [record, months] = await Promise.all([
+  const [record, months, subjects, offered] = await Promise.all([
     db().feeRecord.findUnique({
       where: { studentId_month: { studentId, month } },
       include: { charges: { orderBy: { createdAt: "asc" } }, events: { orderBy: { at: "desc" } }, reminders: true },
     }),
     db().feeRecord.findMany({ where: { studentId }, select: { month: true, status: true }, orderBy: { month: "desc" } }),
+    studentSubjectNames(studentId),
+    db().course.findMany({ where: { archivedAt: null, grades: { has: s.grade } }, orderBy: [{ category: "asc" }, { name: "asc" }] }),
   ]);
+  // Course lines are named from the course and the student's grade, so older charges read the same as new ones.
+  const courseById = new Map(offered.map((c) => [c.id, c]));
+  const enrolled = new Set(s.enrolments.map((e) => e.courseId));
+  const enrolments = s.enrolments.map((e) => {
+    const line = courseLine(e.course, s.grade, e.units, subjects);
+    return {
+      id: e.id,
+      courseId: e.courseId,
+      name: line.label,
+      detail: line.detail,
+      pricing: e.course.pricing,
+      units: e.units,
+      standard: line.base,
+      fee: e.course.monthlyFee,
+      override: e.feeOverride,
+    };
+  });
+  const liveDetail = new Map(enrolments.map((e) => [e.courseId, e.detail ?? undefined]));
+  // Courses the admin can still add: offered for the grade, not already taken, and not the other board's course of a grade already taken.
+  const addable = offered
+    .filter((c) => !enrolled.has(c.id))
+    .filter((c) => !s.enrolments.some((e) => e.course.category === c.category && e.course.pricing === c.pricing && c.grades.includes(s.grade)))
+    .map((c) => ({ id: c.id, label: courseTitle(c, s.grade), pricing: c.pricing, fee: c.monthlyFee }));
   return {
-    student: { id: s.id, name: s.name, code: s.code, grade: gradeLabel(s.grade), feeRemindersEnabled: s.feeRemindersEnabled, parentName: s.parentName },
+    student: { id: s.id, name: s.name, code: s.code, grade: gradeLabel(s.grade), feeRemindersEnabled: s.feeRemindersEnabled, parentName: s.parentName, status: s.status, subjects },
     month,
     monthLabel: monthLabel(month),
     months,
-    enrolments: s.enrolments.map((e) => ({ id: e.id, courseId: e.courseId, name: e.course.name, fee: e.course.monthlyFee, override: e.feeOverride })),
+    enrolments,
+    addable,
     record: record
       ? {
           id: record.id,
@@ -135,7 +168,13 @@ async function feeView(studentId: string, month: string) {
           balance: balanceOf(record),
           status: record.status,
           statusOverride: record.statusOverride,
-          charges: record.charges.map((c) => ({ id: c.id, type: c.type, label: c.label, detail: c.detail, amount: c.amount })),
+          charges: record.charges.map((c) => {
+            const course = c.courseId ? courseById.get(c.courseId) : undefined;
+            const current = (c.type === "COURSE" || c.type === "OVERRIDE") && course;
+            // This month's course lines show the student's subjects as they are now; earlier months keep what was billed.
+            const live = month === monthKey() && c.type === "COURSE" && c.courseId ? liveDetail.get(c.courseId) : undefined;
+            return { id: c.id, type: c.type, label: current ? courseTitle(course, s.grade) : c.label, detail: live ?? c.detail, amount: c.amount };
+          }),
           history: record.events.map((e) => ({
             id: e.id,
             when: ymd(e.at) === todayIst() || e.kind === "payment" ? `${shortDate(e.at)}, ${istTime(e.at)}` : shortDate(e.at),
@@ -203,14 +242,15 @@ feesRouter.post("/students/:studentId/override", async (req, res) => {
   const e = await db().enrolment.findFirst({ where: { studentId, courseId: body.courseId, endedAt: null }, include: { course: true, student: true } });
   if (!e) throw notFound("That enrolment");
   const record = await ensureRecord(studentId, body.month);
-  const base = e.course.monthlyFee;
+  // The standard charge for this month: a per-subject or per-hour course charges its rate times the units.
+  const base = chargeAmount(e.course.pricing, e.course.monthlyFee, e.units);
   const isOverride = body.amount !== base;
   await db().$transaction(async (tx) => {
     if (body.ongoing) await tx.enrolment.update({ where: { id: e.id }, data: { feeOverride: isOverride ? body.amount : null, overrideReason: isOverride ? body.reason || null : null } });
     const charge = await tx.feeCharge.findFirst({ where: { recordId: record.id, courseId: body.courseId } });
     const detail = isOverride ? `${formatINR(base)} → ${formatINR(body.amount)} override${body.reason ? ` (${body.reason})` : ""}` : null;
     if (charge) await tx.feeCharge.update({ where: { id: charge.id }, data: { type: isOverride ? "OVERRIDE" : "COURSE", amount: body.amount, detail } });
-    else await tx.feeCharge.create({ data: { recordId: record.id, courseId: body.courseId, type: isOverride ? "OVERRIDE" : "COURSE", label: e.course.name, amount: body.amount, detail } });
+    else await tx.feeCharge.create({ data: { recordId: record.id, courseId: body.courseId, type: isOverride ? "OVERRIDE" : "COURSE", label: courseTitle(e.course, e.student.grade), amount: body.amount, detail } });
     await tx.feeEvent.create({ data: { recordId: record.id, text: `${e.course.name} fee override ${formatINR(charge?.amount ?? base)} → ${formatINR(body.amount)}`, actor: "Admin", kind: "override" } });
     await recalc(record.id, tx);
   });
@@ -264,7 +304,7 @@ feesRouter.delete("/charges/:id", async (req, res) => {
 /** Manual status (or null to go back to automatic). */
 feesRouter.post("/records/:id/status", async (req, res) => {
   const id = idParam(req.params.id, "That fee record");
-  const { status } = parseBody(z.object({ status: z.enum(FEE_STATUSES).nullable() }).strict(), req.body);
+  const { status } = parseBody(z.object({ status: z.enum(["PAID", "PARTIAL", "UNPAID"]).nullable() }).strict(), req.body);
   const before = await db().feeRecord.findUnique({ where: { id }, include: { student: true } });
   if (!before) throw notFound("That fee record");
   const after = await db().$transaction(async (tx) => {

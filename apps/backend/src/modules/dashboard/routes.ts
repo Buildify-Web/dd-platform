@@ -4,7 +4,7 @@ import { dbDate, greeting, hhmmToMinutes, istMinutes, istTime, istWeekday, short
 import { db } from "../../lib/db";
 import { actor, adminOnly, authenticate, requireRole } from "../../middleware/auth";
 import { balanceOf, ensureMonth } from "../../services/fees";
-import { classStudentsWhere, staffClasses } from "../../services/scope";
+import { classStudentsWhere, teacherClasses, teacherStudentCount, type ClassInfo } from "../../services/scope";
 import { getSettings } from "../../services/settings";
 
 /** /v1/dashboard/admin and /v1/dashboard/staff: the two home screens. */
@@ -42,8 +42,8 @@ dashboardRouter.get("/admin", ...adminOnly, async (req, res) => {
   const classes = await db().teachingAssignment.findMany({ include: { staff: { select: { name: true } }, course: { select: { name: true } } } });
   const notMarked: string[] = [];
   for (const c of classes) {
-    if (!(await db().student.count({ where: classStudentsWhere(c) }))) continue;
-    const any = await db().attendanceRecord.count({ where: { date: today, student: classStudentsWhere(c) } });
+    if (!(await db().student.count({ where: classStudentsWhere(c, c.staffId) }))) continue;
+    const any = await db().attendanceRecord.count({ where: { date: today, student: classStudentsWhere(c, c.staffId) } });
     if (!any) notMarked.push(`${gradeLabel(c.grade)} · ${c.subject || c.course.name} (${c.staff.name.split(" ")[0]})`);
   }
 
@@ -78,22 +78,31 @@ dashboardRouter.get("/admin", ...adminOnly, async (req, res) => {
 
 dashboardRouter.get("/staff", authenticate, requireRole("STAFF", "ADMIN"), async (req, res) => {
   const a = actor(req);
-  const classes = await staffClasses(a.id);
+  const classes = await teacherClasses(a.id);
   const today = dbDate(todayIst());
   const weekday = istWeekday();
   const now = istMinutes();
-  const scheduledToday = classes.filter((c) => c.days.includes(weekday));
-  const list = (scheduledToday.length ? scheduledToday : classes).sort((x, y) => (x.startTime ?? "99").localeCompare(y.startTime ?? "99"));
+  /** The time blocks a class has today, in time order. A class can have several. */
+  const todayOf = (c: ClassInfo) => c.slots.filter((s) => s.day === weekday).sort((x, y) => x.startTime.localeCompare(y.startTime));
+  const scheduledToday = classes.filter((c) => todayOf(c).length > 0);
+  const firstStart = (c: ClassInfo) => todayOf(c)[0]?.startTime ?? "99";
+  const list = (scheduledToday.length ? scheduledToday : classes).sort((x, y) => firstStart(x).localeCompare(firstStart(y)));
 
   const rows = [];
   for (const c of list) {
     const [attendance, update] = await Promise.all([
-      db().attendanceRecord.count({ where: { date: today, student: classStudentsWhere(c) } }),
+      db().attendanceRecord.count({ where: { date: today, student: classStudentsWhere({ grade: c.grade, courseId: c.courseId }, a.id) } }),
       db().classUpdate.count({ where: { date: today, grade: c.grade, courseId: c.courseId, ...(c.subject ? { subject: c.subject } : {}) } }),
     ]);
-    rows.push({ ...c, attendanceDone: attendance > 0, updateDone: update > 0, past: !!c.endTime && hhmmToMinutes(c.endTime) < now });
+    const blocks = todayOf(c);
+    const lastEnd = blocks.reduce((latest, s) => (s.endTime > latest ? s.endTime : latest), "");
+    rows.push({ ...c, blocks, attendanceDone: attendance > 0, updateDone: update > 0, past: blocks.length > 0 && hhmmToMinutes(lastEnd) < now });
   }
-  const upcoming = rows.find((r) => r.startTime && hhmmToMinutes(r.endTime ?? r.startTime) > now && scheduledToday.length);
+  // The next block today that hasn't ended yet, across all of the teacher's classes.
+  const upcoming = scheduledToday
+    .flatMap((c) => todayOf(c).map((slot) => ({ c, slot })))
+    .filter(({ slot }) => hhmmToMinutes(slot.endTime) > now)
+    .sort((x, y) => x.slot.startTime.localeCompare(y.slot.startTime))[0];
   const fmt = (t: string | null) => {
     if (!t) return null;
     const m = hhmmToMinutes(t);
@@ -119,20 +128,29 @@ dashboardRouter.get("/staff", authenticate, requireRole("STAFF", "ADMIN"), async
   res.json({
     greeting: `${greeting()}, ${a.name.split(" ")[0]}`,
     dateLabel: dateLabel(),
+    // Each student once, however many of the teacher's subjects they are named for.
+    totals: { classes: classes.length, students: await teacherStudentCount(a.id) },
     next: upcoming
       ? {
-          key: upcoming.key,
-          label: upcoming.label,
-          inMinutes: Math.max(0, hhmmToMinutes(upcoming.startTime!) - now),
-          started: hhmmToMinutes(upcoming.startTime!) <= now,
-          time: `${fmt(upcoming.startTime)}${upcoming.endTime ? ` – ${fmt(upcoming.endTime)}` : ""} ${hhmmToMinutes(upcoming.startTime!) >= 720 ? "PM" : "AM"}`,
-          room: upcoming.room,
-          students: upcoming.studentCount,
+          key: upcoming.c.key,
+          label: upcoming.c.label,
+          inMinutes: Math.max(0, hhmmToMinutes(upcoming.slot.startTime) - now),
+          started: hhmmToMinutes(upcoming.slot.startTime) <= now,
+          time: `${fmt(upcoming.slot.startTime)} – ${fmt(upcoming.slot.endTime)} ${hhmmToMinutes(upcoming.slot.startTime) >= 720 ? "PM" : "AM"}`,
+          room: upcoming.slot.room,
+          students: upcoming.c.studentCount,
         }
       : null,
-    classes: rows.map((r) => ({ key: r.key, label: r.label, time: fmt(r.startTime), students: r.studentCount, attendanceDone: r.attendanceDone, updateDone: r.updateDone, past: r.past })),
+    classes: rows.map((r) => ({
+      key: r.key,
+      label: r.label,
+      time: r.blocks.length ? r.blocks.map((s) => fmt(s.startTime)).join(" · ") : null,
+      students: r.studentCount,
+      attendanceDone: r.attendanceDone,
+      updateDone: r.updateDone,
+      past: r.past,
+    })),
     scheduled: scheduledToday.length > 0,
-    totals: { classes: rows.length, students: rows.reduce((t, r) => t + r.studentCount, 0) },
     todo,
     fromAdmin: fromAdmin ? { title: fromAdmin.title, message: fromAdmin.message } : null,
   });

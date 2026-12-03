@@ -11,7 +11,8 @@
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "seed:dev": "tsx --env-file-if-exists=.env src/scripts/seed-dev.ts"
+    "seed:dev": "tsx --env-file-if-exists=.env src/scripts/seed-dev.ts",
+    "import:roster": "tsx --env-file-if-exists=.env src/scripts/import-roster.ts"
   },
   "dependencies": {
     "@dd/db": "workspace:*",

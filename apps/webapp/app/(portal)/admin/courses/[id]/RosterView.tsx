@@ -31,6 +31,10 @@ export type Roster = {
     mobile: string;
     allocation: { staffId: string; staffName: string } | null;
   }[];
+  /** The grade shown (from ?grade=), or null for all grades. */
+  grade: Grade | null;
+  /** Active students per grade this course is offered for. */
+  gradeCounts: Record<string, number>;
   /** One entry per teacher; `grades` lists every grade they teach this course in. */
   staff: { staffId: string; name: string; subject: string; grades: string[]; allocated: number }[];
 };
@@ -87,7 +91,8 @@ function AllocationSelect({
 
 export function RosterView({ roster }: { roster: Roster }) {
   const router = useRouter();
-  const { course, pending, students, staff } = roster;
+  const { course, pending, students, staff, grade } = roster;
+  const scope = grade ? gradeLabel(grade) : "this course";
   const unallocated = students.filter((s) => !s.allocation).length;
 
   return (
@@ -162,7 +167,7 @@ export function RosterView({ roster }: { roster: Roster }) {
           pad={false}
           title={
             <span className="flex items-center gap-2.5">
-              Students in this course <Pill tone="grey">{students.length}</Pill>
+              Students in {scope} <Pill tone="grey">{students.length}</Pill>
               {unallocated > 0 && <Pill tone="sun">{unallocated} not allocated</Pill>}
             </span>
           }

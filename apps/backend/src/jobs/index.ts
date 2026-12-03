@@ -1,4 +1,4 @@
-import { formatINR, gradeLabel, monthKey, monthLabel, sessionLabel } from "@dd/shared/domain";
+import { courseClassName, formatINR, gradeLabel, monthKey, monthLabel, sessionLabel } from "@dd/shared/domain";
 import { dbDate, hhmmToMinutes, istMinutes, istWeekday, monthBounds, todayIst } from "../lib/dates";
 import { db } from "../lib/db";
 import { logger } from "../lib/logger";
@@ -8,7 +8,7 @@ import { sendEmail } from "../services/email";
 import { noticeEmail } from "../services/email/templates";
 import { balanceOf, ensureMonth } from "../services/fees";
 import { notifyAdmins, notifyParents, notifyUsers } from "../services/notify";
-import { classStudentsWhere } from "../services/scope";
+import { classStudentsWhere, staffClasses, teacherAttendanceGroups } from "../services/scope";
 import { getSettings } from "../services/settings";
 
 /**
@@ -128,18 +128,23 @@ async function attendancePending() {
   if (!at(s.attendanceDeadline)) return;
   const today = todayIst();
   await once(`attendance-pending:${today}`, async () => {
-    const assignments = await db().teachingAssignment.findMany({ include: { course: { select: { name: true } }, staff: { select: { id: true, name: true, status: true } } } });
+    const weekday = istWeekday();
     const missing: string[] = [];
-    for (const t of assignments) {
-      if (t.staff.status !== "ACTIVE") continue;
-      if (t.days.length && !t.days.includes(istWeekday())) continue;
-      const students = await db().student.count({ where: classStudentsWhere(t) });
-      if (!students) continue;
-      const marked = await db().attendanceRecord.count({ where: { date: dbDate(today), student: classStudentsWhere(t) } });
-      if (marked) continue;
-      const label = `${gradeLabel(t.grade)} · ${t.subject || t.course.name}`;
-      missing.push(`${label} (${t.staff.name.split(" ")[0]})`);
-      await notifyUsers([t.staff.id], { category: "CLASSES", title: "Attendance not marked", body: `Please mark attendance for ${label}.`, actionLabel: "Open", href: "/staff/attendance", urgent: true });
+    const staff = await db().user.findMany({ where: { role: "STAFF", status: "ACTIVE" }, select: { id: true, name: true } });
+    for (const u of staff) {
+      const classes = await staffClasses(u.id);
+      // Attendance is per course, for the teacher's own students in it (the same students the sheet lists).
+      for (const g of await teacherAttendanceGroups(u.id)) {
+        // A course with a timetable for this teacher is only checked on its days; one with none is checked every day.
+        const slots = classes.filter((c) => c.grade === g.grade && c.courseId === g.courseId).flatMap((c) => c.slots);
+        if (slots.length && !slots.some((s) => s.day === weekday)) continue;
+        const marked = await db().attendanceRecord.count({ where: { date: dbDate(today), student: classStudentsWhere({ grade: g.grade, courseId: g.courseId }, u.id) } });
+        if (marked) continue;
+        const course = await db().course.findUniqueOrThrow({ where: { id: g.courseId }, select: { name: true, category: true, pricing: true } });
+        const label = `${gradeLabel(g.grade)} · ${courseClassName(course)}`;
+        missing.push(`${label} (${u.name.split(" ")[0]})`);
+        await notifyUsers([u.id], { category: "CLASSES", title: "Attendance not marked", body: `Please mark attendance for ${label}.`, actionLabel: "Open", href: "/staff/attendance", urgent: true });
+      }
     }
     if (missing.length)
       await notifyAdmins({ category: "SYSTEM", title: `Attendance not marked by ${s.attendanceDeadline}`, body: missing.slice(0, 8).join(", ") + (missing.length > 8 ? ` and ${missing.length - 8} more` : ""), actionLabel: "Check", href: "/admin/staff", urgent: true });
@@ -152,14 +157,19 @@ async function homeworkDaily() {
   if (!at(s.homeworkReportTime)) return;
   const today = todayIst();
   await once(`homework-daily:${today}`, async () => {
-    const due = await db().homework.findMany({ where: { dueOn: dbDate(today) }, include: { course: { select: { name: true } }, submissions: { select: { studentId: true, status: true } } } });
+    const due = await db().homework.findMany({
+      where: { dueOn: dbDate(today) },
+      include: { course: { select: { name: true } }, createdBy: { select: { id: true, role: true } }, submissions: { select: { studentId: true, status: true } } },
+    });
     if (!due.length) return;
     const lines: string[] = [];
     for (const h of due) {
-      const total = await db().student.count({ where: classStudentsWhere(h) });
+      // Homework a teacher set counts only that teacher's assigned students; admin's homework counts the whole class.
+      const teacher = h.createdBy?.role === "STAFF" ? h.createdBy.id : undefined;
+      const total = await db().student.count({ where: classStudentsWhere(h, teacher) });
       const done = h.submissions.filter((x) => x.status !== "REDO").length;
       if (total - done > 0) lines.push(`${gradeLabel(h.grade)} ${h.subject || h.course.name}: ${total - done} not completed`);
-      const missingStudents = await db().student.findMany({ where: { ...classStudentsWhere(h), id: { notIn: h.submissions.map((x) => x.studentId) } }, select: { id: true } });
+      const missingStudents = await db().student.findMany({ where: { ...classStudentsWhere(h, teacher), id: { notIn: h.submissions.map((x) => x.studentId) } }, select: { id: true } });
       await notifyParents(
         missingStudents.map((m) => m.id),
         { category: "HOMEWORK", title: "Homework not submitted", body: `"${h.title}" (${h.subject || h.course.name}) was due today and hasn't been submitted.` },

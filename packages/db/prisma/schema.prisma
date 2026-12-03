@@ -29,12 +29,14 @@ enum AccountStatus {
   ACTIVE /// Can sign in.
   DISABLED /// Turned off by an admin. Cannot sign in; sessions revoked.
   REJECTED /// Registration rejected. Cannot sign in.
+  NO_LOGIN /// A teacher from the roster with no sign-in yet (no email). Gets a login later.
 }
 
 model User {
   id                    String        @id @default(uuid(7)) @db.Uuid
   /// Always stored lower-case and trimmed. Also the username.
-  email                 String        @unique @db.VarChar(254)
+  /// Null for a teacher who has no sign-in yet (status NO_LOGIN).
+  email                 String?       @unique @db.VarChar(254)
   name                  String        @db.VarChar(100)
   mobile                String?       @db.VarChar(10)
   role                  UserRole
@@ -87,6 +89,8 @@ model User {
   testsCreated        Test[]
   announcements       Announcement[]
   studentAllocations  StudentAllocation[]
+  /// Roster: the student subjects this teacher teaches (their portal shows those students).
+  subjectsTaught      StudentSubject[]     @relation("SubjectTeacher")
 
   @@index([role, status])
 }
@@ -235,13 +239,24 @@ model Course {
   name        String         @db.VarChar(100)
   category    CourseCategory @default(OTHER)
   grades      Grade[]
+  /// Boards this course is offered for. Empty = any board.
+  boards      Board[]        @default([])
+  /// Group or one-on-one. One-on-one courses are billed per subject per hour (see pricing).
+  learningMode LearningMode  @default(GROUP)
+  /// FLAT = one monthly fee. PER_SUBJECT = monthlyFee × the number of subjects (Enrolment.units).
+  pricing     CoursePricing  @default(FLAT)
   /// Subjects taught inside the course ("Maths & Science" = Maths, Science). Empty = the course itself.
   subjects    String[]
+  /// Subjects per grade, e.g. {"LKG":["English","Tamil"]}. The website's Courses page shows each grade's
+  /// subjects with the fee. `subjects` is the union of these lists.
+  gradeSubjects Json @default("{}")
   monthlyFee  Int
   /// Grades 9-10 "Maths & Science": mandatory and on by default.
   isMandatory Boolean        @default(false)
   published   Boolean        @default(true)
   archivedAt  DateTime?
+  /// The price-list row this course was imported from ("PL-08"). Keeps re-imports from duplicating it.
+  sourceKey   String?        @unique @db.VarChar(20)
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
 
@@ -323,7 +338,10 @@ model Student {
   parentName          String?       @db.VarChar(100)
   fatherName          String?       @db.VarChar(100)
   motherName          String?       @db.VarChar(100)
-  mobile              String        @db.VarChar(10)
+  /// 10 digits, or "+" and the country code for overseas numbers (from the imported roster).
+  mobile              String        @db.VarChar(16)
+  /// CBSE, State board, NIOS, IGCSE, IB (from the roster and registration).
+  board               Board?
   email               String?       @db.VarChar(254)
   address             String?       @db.VarChar(200)
   sessionType         SessionType   @default(OFFLINE)
@@ -334,6 +352,8 @@ model Student {
   /// Off = exempt from automatic fee reminders.
   feeRemindersEnabled Boolean       @default(true)
   registrationId      String?       @unique @db.Uuid
+  /// Stable key of the row this student came from in the roster spreadsheet ("lkg-2/1"). Keeps re-imports idempotent.
+  importRef           String?       @unique @db.VarChar(40)
   /// From the registration form. Age is worked out from this date, never stored.
   dateOfBirth         DateTime?     @db.Date
   gender              Gender?
@@ -361,6 +381,7 @@ model Student {
   assignmentViews  AssignmentView[]
   papers           QuestionPaper[]
   notifications    Notification[]
+  subjects         StudentSubject[]
 
   @@index([grade, status])
   @@index([name])
@@ -378,6 +399,8 @@ model Enrolment {
   /// Per-student fee override (e.g. sibling concession). Null = the course fee.
   feeOverride    Int?
   overrideReason String?   @db.VarChar(120)
+  /// Subjects billed on a PER_SUBJECT course (fee = monthlyFee × units). Flat courses bill 1.
+  units          Int       @default(1)
 
   @@index([studentId, endedAt])
   @@index([courseId, endedAt])
@@ -464,15 +487,26 @@ model TeachingAssignment {
   course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
   /// "" = the whole course.
   subject   String   @default("") @db.VarChar(60)
-  /// Timetable for the staff dashboard: weekdays (0 = Sunday … 6 = Saturday), "16:30" times (IST), room.
-  days      Int[]
-  startTime String?  @db.VarChar(5)
-  endTime   String?  @db.VarChar(5)
-  room      String?  @db.VarChar(30)
+  /// When the teacher teaches this class: one row per day and time block.
+  slots     TimetableSlot[]
   createdAt DateTime @default(now())
 
   @@unique([staffId, grade, courseId, subject])
   @@index([grade, courseId])
+}
+
+/// One time block of a teacher's class on one weekday (IST). Times are "16:30"; 0 = Sunday … 6 = Saturday.
+model TimetableSlot {
+  id                   String             @id @default(uuid(7)) @db.Uuid
+  teachingAssignmentId String             @db.Uuid
+  teachingAssignment   TeachingAssignment @relation(fields: [teachingAssignmentId], references: [id], onDelete: Cascade)
+  day                  Int
+  startTime            String             @db.VarChar(5)
+  endTime              String             @db.VarChar(5)
+  room                 String?            @db.VarChar(30)
+  createdAt            DateTime           @default(now())
+
+  @@index([teachingAssignmentId, day])
 }
 
 enum LeaveFor {
@@ -714,6 +748,8 @@ enum FeeStatus {
   PAID
   PARTIAL
   UNPAID
+  /// No fee lines this month (e.g. a one-to-one student with no hours yet).
+  NOT_ALLOCATED
 }
 
 enum FeeChargeType {
@@ -1042,6 +1078,38 @@ enum Gender {
   MALE
   FEMALE
   OTHER
+}
+
+enum Board {
+  CBSE
+  STATE_BOARD
+  NIOS
+  IGCSE
+  IB
+}
+
+enum CoursePricing {
+  FLAT /// One monthly fee for the course.
+  PER_SUBJECT /// Monthly fee × number of subjects (Enrolment.units).
+  PER_HOUR /// Rate per hour, per subject: monthly fee × hours registered in all subjects (Enrolment.units).
+}
+
+/// A subject a student takes and the teacher who teaches it (per subject, from the roster).
+model StudentSubject {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  studentId String   @db.Uuid
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  /// "Maths", "English", "Maths Olympiad", "Olympiad & Spell Bee"…
+  subject   String   @db.VarChar(60)
+  staffId   String?  @db.Uuid
+  staff     User?    @relation("SubjectTeacher", fields: [staffId], references: [id], onDelete: SetNull)
+  /// Hours registered for this subject per month. Billed on PER_HOUR (1-to-1) courses.
+  hoursPerMonth Int?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([studentId, subject])
+  @@index([staffId])
 }
 
 /// Which staff member handles a student for one course. The staff member must teach that course

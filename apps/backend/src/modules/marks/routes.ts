@@ -7,7 +7,7 @@ import { actor, adminOnly, portalUser } from "../../middleware/auth";
 import { idParam, parseBody, parseQuery, zDate, zId } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { notifyParents, notifyUsers } from "../../services/notify";
-import { assertClassAccess, classLabel, classStudentsWhere } from "../../services/scope";
+import { assertClassAccess, classLabel, classStudentsWhere, teacherOf } from "../../services/scope";
 import { zClass, zOptionalId } from "../common";
 
 /**
@@ -28,7 +28,7 @@ marksRouter.get("/", async (req, res) => {
     select: { id: true, name: true, maxMarks: true, heldOn: true, resultsVisible: true, subject: true, createdAt: true },
   });
   // The class roster too, so the student picker works before any test exists.
-  const students = await db().student.findMany({ where: classStudentsWhere(c), orderBy: [{ rollNo: "asc" }, { name: "asc" }], select: { id: true, name: true } });
+  const students = await db().student.findMany({ where: classStudentsWhere(c, teacherOf(a)), orderBy: [{ rollNo: "asc" }, { name: "asc" }], select: { id: true, name: true } });
   res.json({
     rows: tests.map((t) => ({ ...t, heldOn: t.heldOn ? ymd(t.heldOn) : null })),
     students: students.map((s) => ({ studentId: s.id, name: s.name })),
@@ -57,7 +57,7 @@ marksRouter.get("/:id", async (req, res) => {
   if (!t) throw notFound("That test");
   await assertClassAccess(a, t);
   const { studentId } = parseQuery(z.object({ studentId: zOptionalId }), req.query);
-  const allStudents = await db().student.findMany({ where: classStudentsWhere(t), orderBy: [{ rollNo: "asc" }, { name: "asc" }], select: { id: true, name: true } });
+  const allStudents = await db().student.findMany({ where: classStudentsWhere(t, teacherOf(a)), orderBy: [{ rollNo: "asc" }, { name: "asc" }], select: { id: true, name: true } });
   const students = studentId ? allStudents.filter((s) => s.id === studentId) : allStudents;
   const [marks, previous] = await Promise.all([
     db().mark.findMany({ where: { testId: t.id } }),
@@ -115,7 +115,7 @@ marksRouter.put("/:id/marks", async (req, res) => {
   for (const e of entries) if (e.score !== null && e.score > t.maxMarks) fields[e.studentId] = `Max is ${t.maxMarks}`;
   if (Object.keys(fields).length) throw badRequest(`Marks can't be more than ${t.maxMarks}.`, fields);
 
-  const allowed = new Set((await db().student.findMany({ where: classStudentsWhere(t), select: { id: true } })).map((s) => s.id));
+  const allowed = new Set((await db().student.findMany({ where: classStudentsWhere(t, teacherOf(a)), select: { id: true } })).map((s) => s.id));
   if (entries.some((e) => !allowed.has(e.studentId))) throw forbidden("Some students aren't in this class.");
   const existing = new Map((await db().mark.findMany({ where: { testId: t.id } })).map((m) => [m.studentId, m]));
   const changes: { studentId: string; from: number | null; to: number | null }[] = [];
