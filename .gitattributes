@@ -1,0 +1,2 @@
+# Docker build files and their embedded shell scripts must keep LF endings.
+docker/*.Dockerfile text eol=lf
