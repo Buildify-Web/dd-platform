@@ -10,6 +10,9 @@ COPY packages/shared/package.json packages/shared/
 RUN pnpm install --frozen-lockfile --filter @dd/website...
 COPY packages/shared packages/shared
 COPY apps/website apps/website
+# NEXT_PUBLIC_* values are baked into the build, so the public site address is set here.
+ARG NEXT_PUBLIC_SITE_URL=https://dynamic-donalds.com
+ENV NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter @dd/website build
 
