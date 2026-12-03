@@ -3,7 +3,7 @@ import { fieldErrorsOf, ID_CARD_MAX_BYTES, ID_CARD_TYPES, registrationSchema } f
 import { rateLimit } from "@/lib/rate-limit";
 
 const MAX_BODY_BYTES = ID_CARD_MAX_BYTES + 64 * 1024;
-const RATE_LIMIT = 5; // submissions
+const RATE_LIMIT = 20; // submissions per IP per window (shared networks such as schools need room)
 const RATE_WINDOW_MS = 60 * 60 * 1000; // per hour per IP
 
 function json(body: unknown, status: number, headers?: Record<string, string>) {
