@@ -7,5 +7,7 @@ allowBuilds:
   "@prisma/engines": true
   prisma: true
   esbuild: true
+  # our Prisma client generation (packages/db postinstall); the Docker build needs it too
+  "@dd/db": true
   # telemetry ping from swagger-ui-dist: never run
   "@scarf/scarf": false

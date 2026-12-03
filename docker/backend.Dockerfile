@@ -17,7 +17,8 @@ COPY packages packages
 COPY apps/backend apps/backend
 RUN pnpm --filter @dd/db generate && pnpm --filter @dd/backend build
 # Production node_modules for the backend only, plus the Prisma CLI for `migrate deploy`.
-RUN pnpm deploy --filter @dd/backend --prod /out/backend && pnpm deploy --filter @dd/db /out/db
+# --ignore-scripts: the Prisma client was generated above and is bundled into dist, so no install scripts are needed here.
+RUN pnpm deploy --filter @dd/backend --prod --ignore-scripts /out/backend && pnpm deploy --filter @dd/db /out/db
 
 FROM node:24-alpine AS run
 WORKDIR /app
