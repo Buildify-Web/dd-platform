@@ -38,6 +38,9 @@ case "$1" in
 esac
 EOF
 RUN chmod +x /app/entrypoint.sh
+# Uploads (ID cards, photos) are written here. The app user must own this folder, or every upload fails.
+RUN mkdir -p /app/storage/uploads && chown -R app:app /app/storage
+ENV UPLOAD_DIR=/app/storage/uploads
 USER app
 EXPOSE 4000
 ENTRYPOINT ["/app/entrypoint.sh"]
