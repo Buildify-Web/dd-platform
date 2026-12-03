@@ -5,15 +5,15 @@ import { Bell, BookNote, Calendar, Chart, Check, Close, GradCap, Home, Megaphone
 import { cx } from "@/components/ui";
 
 /*
- * Illustrated parent-app screen shown in the home hero (pure HTML/CSS, no image).
+- Illustrated parent-app screen shown in the home hero (pure HTML/CSS, no image).
  *
- * Hover (mouse/pen): the phone straightens from its resting tilt, lifts toward the
- * viewer and follows the pointer in 3D — with real edge thickness, a moving glare,
- * a shifting shadow and slight parallax between the frame and the screen content.
- * Motion is a small rAF spring writing CSS variables, so React never re-renders on move.
+- Hover (mouse/pen): the phone straightens from its resting tilt, lifts toward the
+- viewer and follows the pointer in 3D — with real edge thickness, a moving glare,
+- a shifting shadow and slight parallax between the frame and the screen content.
+- Motion is a small rAF spring writing CSS variables, so React never re-renders on move.
  *
- * The screen is a working mini demo: tabs, quick-action sheets, reminders, an
- * expandable announcement and a month toggle. All data is sample data.
+- The screen is a working mini demo: tabs, quick-action sheets, reminders, an
+- expandable announcement and a month toggle. All data is sample data.
  */
 
 const REST_TILT = -7; // degrees, matches the original hero composition
@@ -21,7 +21,7 @@ type Motion = { rx: number; ry: number; rz: number; s: number; gx: number; gy: n
 const REST: Motion = { rx: 0, ry: 0, rz: REST_TILT, s: 1, gx: 50, gy: 20 };
 
 type Tab = "home" | "courses" | "reports";
-type Sheet = "attendance" | "homework" | "fees" | "competitions";
+type Sheet = "attendance" | "homework" | "fees" | "competitions" | "notifications";
 type Icon = ComponentType<SVGProps<SVGSVGElement>>;
 
 const actions: { id: Sheet; l: string; I: Icon; c: string }[] = [
@@ -164,7 +164,10 @@ function Screen({ hovered }: { hovered: boolean }) {
           </div>
           <button
             type="button"
-            onClick={() => setBellDot(false)}
+            onClick={() => {
+              setBellDot(false);
+              setSheet((cur) => (cur === "notifications" ? null : "notifications"));
+            }}
             aria-label={bellDot ? "Notifications, 1 new" : "Notifications, all read"}
             className="relative -m-1 grid size-6 cursor-pointer place-items-center rounded-full transition-colors hover:bg-white/15"
           >
@@ -486,7 +489,10 @@ function SheetBody({
   register: () => void;
   close: () => void;
 }) {
-  const a = actions.find((x) => x.id === sheet)!;
+  const a =
+    sheet === "notifications"
+      ? { l: "Notifications", I: Bell, c: "bg-[#fdf3d0] text-[#b58a00]" }
+      : actions.find((x) => x.id === sheet)!;
   const body: Record<Sheet, ReactNode> = {
     attendance: (
       <>
@@ -574,6 +580,29 @@ function SheetBody({
           {registered ? <Check className="size-2.5" strokeWidth={3} /> : null}
           {registered ? "Interest sent to admin" : "Register interest"}
         </button>
+      </div>
+    ),
+    notifications: (
+      <div className="space-y-1.5">
+        {[
+          { t: "Maths Test Reminder", d: "Tomorrow at 09:00 AM · Room 3", time: "Just now", fresh: true },
+          { t: "Annual Day Rehearsals", d: "Starts Nov 10 after regular class", time: "2h ago", fresh: false },
+          { t: "October Attendance Report", d: "92% attendance recorded for Thenu", time: "Yesterday", fresh: false },
+        ].map((n) => (
+          <div
+            key={n.t}
+            className={cx(
+              "rounded-lg p-1.5 text-left",
+              n.fresh ? "bg-[#eef6e8] ring-1 ring-brand/20" : "bg-mist/70",
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[8px] font-semibold text-ink">{n.t}</p>
+              <span className="shrink-0 text-[6px] text-muted">{n.time}</span>
+            </div>
+            <p className="mt-0.5 text-[6.5px] text-ink-soft">{n.d}</p>
+          </div>
+        ))}
       </div>
     ),
   };

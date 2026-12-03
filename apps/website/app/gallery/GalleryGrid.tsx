@@ -54,19 +54,11 @@ export function GalleryGrid({ items }: { items: GalleryItem[] }) {
                 setVisible(PAGE);
               }}
               className={cx(
-                "inline-flex items-center gap-2 whitespace-nowrap rounded-full py-2.5 pl-5 pr-4 text-[0.8rem] text-ink transition-colors",
+                "inline-flex items-center whitespace-nowrap rounded-full px-5 py-2.5 text-[0.8rem] text-ink transition-colors",
                 filter === a ? "bg-sun font-medium" : "hover:bg-white",
               )}
             >
               {a}
-              <span
-                className={cx(
-                  "grid min-w-5 place-items-center rounded-full px-1.5 text-[0.65rem] leading-5",
-                  filter === a ? "bg-ink text-white" : "bg-white text-muted",
-                )}
-              >
-                {counts(a)}
-              </span>
             </button>
           ))}
         </div>

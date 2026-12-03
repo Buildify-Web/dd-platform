@@ -207,18 +207,25 @@ export function EnquiryForm({ initialInterest }: { initialInterest?: EnquiryInte
 
       <div className="mt-6">
         <label htmlFor="message" className="mb-2 block text-sm text-ink">Your message</label>
-        <textarea
-          id="message"
-          name="message"
-          rows={4}
-          maxLength={MESSAGE_MAX}
-          value={message}
-          onChange={(e) => setMessage(e.target.value.slice(0, MESSAGE_MAX))}
-          placeholder="Ask about courses, timings, fees or sessions"
-          className={cx(field, "resize-none rounded-[1rem] py-4")}
-          aria-invalid={!!errors.message}
-          aria-describedby={cx("message-count", errors.message && "message-error") || undefined}
-        />
+        <div
+          className={cx(
+            "rounded-[1rem] border bg-paper py-3.5 pl-5 pr-2 transition-colors focus-within:border-brand focus-within:bg-white",
+            errors.message ? "border-red-500" : "border-line",
+          )}
+        >
+          <textarea
+            id="message"
+            name="message"
+            rows={4}
+            maxLength={MESSAGE_MAX}
+            value={message}
+            onChange={(e) => setMessage(e.target.value.slice(0, MESSAGE_MAX))}
+            placeholder="Ask about courses, timings, fees or sessions"
+            className="block w-full resize-none border-0 bg-transparent pr-3 text-base text-ink outline-none placeholder:text-ghost sm:text-sm"
+            aria-invalid={!!errors.message}
+            aria-describedby={cx("message-count", errors.message && "message-error") || undefined}
+          />
+        </div>
         <div className="mt-1.5 flex justify-between">
           <span>{err("message")}</span>
           <span id="message-count" className="text-xs text-ghost" aria-live="polite">
