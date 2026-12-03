@@ -1,20 +1,54 @@
 "use client";
 
-import { COURSE_CATEGORIES, courseCategoryLabel, GRADES, gradeLabel, gradesAllowedFor, type CourseCategory, type Grade } from "@dd/shared/domain";
+import {
+  type Board,
+  BOARDS,
+  boardLabel,
+  COURSE_CATEGORIES,
+  COURSE_PRICINGS,
+  courseCategoryLabel,
+  type CoursePricing,
+  GRADES,
+  gradeLabel,
+  gradesAllowedFor,
+  type CourseCategory,
+  type Grade,
+  LEARNING_MODES,
+  type LearningMode,
+  learningModeLabel,
+  pricingLabel,
+  tuitionSubjectsOfGrade,
+} from "@dd/shared/domain";
 import { useState } from "react";
 import { IPlus } from "@/components/portal/icons";
 import { ActionButton, Chip, Dialog, Field, SelectBox, Toggle, useAction } from "@/components/ui/client";
 import { btn, inputCls } from "@/components/ui/kit";
 import { archiveCourse, saveCourse } from "@/lib/actions";
 
-export type CourseRow = { id: string; name: string; category: string; grades: string[]; subjects: string[]; monthlyFee: number; isMandatory: boolean; published: boolean };
+export type CourseRow = {
+  id: string;
+  name: string;
+  category: string;
+  grades: string[];
+  boards: string[];
+  learningMode: string;
+  pricing: string;
+  subjects: string[];
+  gradeSubjects: Record<string, string[]>;
+  monthlyFee: number;
+  isMandatory: boolean;
+  published: boolean;
+};
 
 function CourseDialog({ open, onClose, course }: { open: boolean; onClose: () => void; course?: CourseRow }) {
   const [f, setF] = useState(() => ({
     name: course?.name ?? "",
     category: (course?.category ?? "SUBJECT") as CourseCategory,
     grades: new Set<string>(course?.grades ?? []),
-    subjects: course?.subjects.join(", ") ?? "",
+    boards: new Set<string>(course?.boards ?? []),
+    learningMode: (course?.learningMode ?? "GROUP") as LearningMode,
+    pricing: (course?.pricing ?? "FLAT") as CoursePricing,
+    subjectsByGrade: { ...(course?.gradeSubjects ?? {}) } as Record<string, string[]>,
     monthlyFee: String(course?.monthlyFee ?? ""),
     isMandatory: course?.isMandatory ?? false,
     published: course?.published ?? true,
@@ -22,11 +56,18 @@ function CourseDialog({ open, onClose, course }: { open: boolean; onClose: () =>
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [pending, run] = useAction();
   const allowed = gradesAllowedFor(f.category);
+  const noSubjectList = f.category === "OLYMPIAD" || f.pricing === "PER_HOUR";
   const toggleGrade = (g: string) => {
     const n = new Set(f.grades);
     if (n.has(g)) n.delete(g);
     else n.add(g);
     setF({ ...f, grades: n });
+  };
+  const toggleBoard = (b: string) => {
+    const n = new Set(f.boards);
+    if (n.has(b)) n.delete(b);
+    else n.add(b);
+    setF({ ...f, boards: n });
   };
   return (
     <Dialog open={open} onClose={onClose} title={course ? `Edit ${course.name}` : "New course"} wide>
@@ -38,7 +79,18 @@ function CourseDialog({ open, onClose, course }: { open: boolean; onClose: () =>
             name: f.name.trim(),
             category: f.category,
             grades: [...f.grades].filter((g) => allowed.includes(g as Grade)),
-            subjects: f.subjects.split(",").map((s) => s.trim()).filter(Boolean),
+            boards: BOARDS.filter((b) => f.boards.has(b)),
+            learningMode: f.learningMode,
+            pricing: f.pricing,
+            // Subjects come from the institute's grade list, for the grades the course is offered for.
+            // Olympiad and one-to-one courses are billed as a whole, so they take no subject list.
+            gradeSubjects: noSubjectList
+              ? {}
+              : Object.fromEntries(
+                  GRADES.filter((g) => f.grades.has(g) && allowed.includes(g))
+                    .map((g) => [g, (f.subjectsByGrade[g] ?? []).filter((x) => tuitionSubjectsOfGrade(g).includes(x))] as const)
+                    .filter(([, list]) => list.length > 0),
+                ),
             monthlyFee: Number(f.monthlyFee),
             isMandatory: f.category === "SUBJECT" && f.isMandatory,
             published: f.published,
@@ -70,14 +122,71 @@ function CourseDialog({ open, onClose, course }: { open: boolean; onClose: () =>
           </div>
           {errors.grades && <p className="mt-1.5 text-[12px] text-danger">{errors.grades}</p>}
         </div>
+        <div>
+          <p className="mb-2 text-[12.5px] text-ink-soft">
+            Boards
+            <span className="ml-2 text-muted">None selected = offered for any board</span>
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {BOARDS.map((b: Board) => (
+              <Chip key={b} selected={f.boards.has(b)} onClick={() => toggleBoard(b)}>
+                {boardLabel[b]}
+              </Chip>
+            ))}
+          </div>
+          {errors.boards && <p className="mt-1.5 text-[12px] text-danger">{errors.boards}</p>}
+        </div>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Monthly fee (₹)" required error={errors.monthlyFee}>
-            {(id) => <input id={id} required inputMode="numeric" value={f.monthlyFee} onChange={(e) => setF({ ...f, monthlyFee: e.target.value.replace(/\D/g, "") })} className={inputCls} />}
+          <Field label="Learning mode">
+            {(id) => (
+              <SelectBox id={id} value={f.learningMode} onChange={(v) => setF({ ...f, learningMode: v as LearningMode })} options={LEARNING_MODES.map((m) => ({ value: m, label: learningModeLabel(m) }))} />
+            )}
           </Field>
-          <Field label="Subjects inside (optional)" hint="Comma-separated, e.g. Maths, Science. Teachers can be assigned per subject.">
-            {(id) => <input id={id} value={f.subjects} onChange={(e) => setF({ ...f, subjects: e.target.value })} className={inputCls} />}
+          <Field label="How the fee is charged" hint="Fee for each subject: the fee is charged once for every subject the student takes">
+            {(id) => (
+              <SelectBox id={id} value={f.pricing} onChange={(v) => setF({ ...f, pricing: v as CoursePricing })} options={COURSE_PRICINGS.map((p) => ({ value: p, label: pricingLabel[p] }))} />
+            )}
           </Field>
         </div>
+        <Field label={f.pricing === "PER_HOUR" ? "Fee per hour (₹)" : f.pricing === "PER_SUBJECT" ? "Fee for each subject per month (₹)" : "Monthly fee (₹)"} required error={errors.monthlyFee}>
+          {(id) => <input id={id} required inputMode="numeric" value={f.monthlyFee} onChange={(e) => setF({ ...f, monthlyFee: e.target.value.replace(/\D/g, "") })} className={inputCls} />}
+        </Field>
+        {noSubjectList && GRADES.some((g) => f.grades.has(g) && allowed.includes(g)) && (
+          <p className="rounded-xl bg-mist px-4 py-3 text-[12.5px] text-ink-soft">
+            {f.pricing === "PER_HOUR" ? "One-to-one is billed per hour, per subject, so it has no subject list." : "Olympiad & Spell Bee is billed as a whole course, so it has no subject list."}
+          </p>
+        )}
+        {!noSubjectList && GRADES.some((g) => f.grades.has(g) && allowed.includes(g)) && (
+          <div className="grid gap-3">
+            <p className="text-[12.5px] text-ink-soft">
+              Subjects by grade
+              <span className="ml-2 text-muted">Only the subjects the institute offers in each grade. Shown on the website with the fee for each grade.</span>
+            </p>
+            {GRADES.filter((g) => f.grades.has(g) && allowed.includes(g)).map((g) => {
+              const offered = tuitionSubjectsOfGrade(g);
+              const chosen = f.subjectsByGrade[g] ?? [];
+              return (
+                <div key={g} className="rounded-2xl border border-line p-3">
+                  <p className="mb-2 text-[13px] text-ink">{gradeLabel(g)}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {offered.map((sub) => (
+                      <Chip
+                        key={sub}
+                        selected={chosen.includes(sub)}
+                        onClick={() =>
+                          setF({ ...f, subjectsByGrade: { ...f.subjectsByGrade, [g]: chosen.includes(sub) ? chosen.filter((x) => x !== sub) : [...chosen, sub] } })
+                        }
+                      >
+                        {sub}
+                      </Chip>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+            {errors.gradeSubjects && <p className="text-[12px] text-danger">{errors.gradeSubjects}</p>}
+          </div>
+        )}
         <div className="grid gap-3 rounded-2xl bg-frame p-4">
           <label className="flex items-center justify-between gap-3 text-[14px]">
             <span>

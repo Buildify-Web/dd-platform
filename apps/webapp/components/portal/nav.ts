@@ -68,6 +68,7 @@ export const STAFF_NAV: NavGroup[] = [
       { label: "Dashboard", href: "/staff", icon: "grid", exact: true },
       { label: "My students", href: "/staff/students", icon: "users" },
       { label: "Attendance", href: "/staff/attendance", icon: "attendance" },
+      { label: "Timetable", href: "/staff/timetable", icon: "clock" },
       { label: "Class updates", href: "/staff/class-updates", icon: "pencil" },
     ],
   },

@@ -2,7 +2,7 @@ import { formatINR } from "@dd/shared/domain";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ICheck, IWarn } from "@/components/portal/icons";
-import { btn, Card, cx, Pill } from "@/components/ui/kit";
+import { BackLink, btn, Card, cx, Pill } from "@/components/ui/kit";
 import { api } from "@/lib/api";
 import { requireAdmin } from "@/lib/portal";
 import { EnrolmentDecision } from "./EnrolmentDecision";
@@ -45,6 +45,7 @@ export default async function EnrolmentChangePage({ params }: { params: Promise<
   const sign = c.fee.change > 0 ? "+" : c.fee.change < 0 ? "−" : "±";
   return (
     <>
+      <BackLink href="/admin/approvals" label="Back to approvals" />
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <h1 className="flex flex-wrap items-baseline gap-x-3 text-[clamp(1.4rem,2.2vw,1.65rem)] font-normal">
           {c.student.name} · {c.student.gradeLabel}

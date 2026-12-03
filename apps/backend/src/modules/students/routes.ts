@@ -2,6 +2,8 @@ import type { Prisma } from "@dd/db";
 import { emailSchema } from "@dd/shared/auth";
 import {
   addressSchema,
+  BOARDS,
+  boardLabel,
   effectiveSessionType,
   gradeLabel,
   gradeNumber,
@@ -13,6 +15,9 @@ import {
   personNameSchema,
   SESSION_TYPES,
   sessionTypeLabel,
+  isOfferedSubject,
+  courseTitle,
+  formatINR,
 } from "@dd/shared/domain";
 import { Router } from "express";
 import * as z from "zod";
@@ -22,10 +27,12 @@ import { badRequest, conflict, notFound } from "../../lib/errors";
 import { parseFormat, sendTable } from "../../lib/export";
 import { actor, adminOnly, portalUser } from "../../middleware/auth";
 import { idParam, parseBody, parseQuery, zId, zMonth, zPage, zSearch } from "../../middleware/validate";
+import { nextStudentCode } from "../../lib/codes";
 import { audit } from "../../services/audit";
 import { removeFile } from "../../services/files";
-import { balanceOf, ensureRecord, recalc } from "../../services/fees";
-import { assertStudentAccess, classStudentsWhere, staffClasses as staffClassesFor } from "../../services/scope";
+import { balanceOf, billableUnits, courseLine, ensureRecord, recalc, studentSubjectNames, syncEnrolmentUnits } from "../../services/fees";
+import { checkSubjectPicks } from "../courses/subject-picks";
+import { assertStudentAccess, classStudentsWhere, teacherClasses, staffSubjectGroups } from "../../services/scope";
 import { zGrade, zOptionalId } from "../common";
 
 /**
@@ -41,6 +48,7 @@ const listQuery = z.object({
   grade: z.union([zGrade, z.literal("")]).optional(),
   courseId: zOptionalId,
   mode: z.enum(["", "ONLINE", "OFFLINE", "ONE_ON_ONE", "GROUP"]).optional(),
+  board: z.enum(["", ...BOARDS]).optional(),
   status: z.enum(["", "ACTIVE", "INACTIVE"]).optional(),
   page: zPage,
 });
@@ -61,6 +69,7 @@ function listWhere(q: z.infer<typeof listQuery>): Prisma.StudentWhereInput {
   if (q.mode === "ONLINE" || q.mode === "OFFLINE") and.push({ sessionType: q.mode });
   if (q.mode === "ONE_ON_ONE" || q.mode === "GROUP") and.push({ learningMode: q.mode });
   if (q.status) and.push({ status: q.status });
+  if (q.board) and.push({ board: q.board });
   return and.length ? { AND: and } : {};
 }
 
@@ -109,6 +118,7 @@ async function listRows(where: Prisma.StudentWhereInput, skip: number, take: num
     mobile: s.mobile,
     grade: s.grade,
     gradeLabel: gradeLabel(s.grade),
+    board: s.board,
     courses: s.enrolments.map((e) => courseShort(e.course.name)),
     sessionType: s.sessionType,
     learningMode: s.learningMode,
@@ -128,10 +138,85 @@ studentsRouter.get("/", ...adminOnly, async (req, res) => {
     db().student.count({ where: { status: "ACTIVE" } }),
     db().student.count({ where: { status: "INACTIVE" } }),
     db().student.count({ where: { status: "ACTIVE", learningMode: "ONE_ON_ONE" } }),
-    db().student.count({ where: { joinedAt: { gte: monthStart } } }),
+    // Students imported from the roster joined before the system, so they aren't "new this month".
+    db().student.count({ where: { joinedAt: { gte: monthStart }, importRef: null } }),
   ]);
   const rows = await listRows(where, (q.page - 1) * PAGE_SIZE, PAGE_SIZE);
   res.json({ stats: { active, inactive, oneOnOne, newThisMonth }, total, page: q.page, pageSize: PAGE_SIZE, rows });
+});
+
+const createBody = z
+  .object({
+    name: personNameSchema,
+    grade: zGrade,
+    board: z.enum(BOARDS),
+    learningMode: z.enum(LEARNING_MODES),
+    sessionType: z.enum(SESSION_TYPES),
+    fatherName: personNameSchema.or(z.literal("")).default(""),
+    motherName: personNameSchema.or(z.literal("")).default(""),
+    mobile: mobileSchema,
+    email: emailSchema.or(z.literal("")).default(""),
+    address: addressSchema.default(""),
+    courseIds: z.array(zId).max(20).default([]),
+    /** Subjects picked in each course, by course id. Omit to add subjects later on the Subjects tab. */
+    subjectsByCourse: z.record(zId, z.array(z.string().trim().min(1).max(60)).max(20)).optional(),
+  })
+  .strict();
+
+/**
+ * Admin: adds a student directly (no registration). Each chosen course must be offered for the
+ * student's grade and board. Courses are enrolled straight away, the chosen subjects are saved, and
+ * this month's fee is created. Teachers and hours are added afterwards on the student's Subjects tab.
+ */
+studentsRouter.post("/", ...adminOnly, async (req, res) => {
+  const b = parseBody(createBody, req.body);
+  const dupe = await db().student.findFirst({ where: { name: b.name, mobile: b.mobile }, select: { code: true } });
+  if (dupe) throw conflict(`${dupe.code} already has this name and mobile number.`, { fields: { mobile: "This student is already on the system." } });
+
+  const courses = b.courseIds.length ? await db().course.findMany({ where: { id: { in: b.courseIds } } }) : [];
+  if (courses.length !== new Set(b.courseIds).size) throw badRequest("One of the courses isn't available.", { courseIds: "Choose courses from the list." });
+  for (const c of courses) {
+    if (c.archivedAt) throw badRequest(`${c.name} is archived.`, { courseIds: "Choose courses that are not archived." });
+    if (!c.grades.includes(b.grade)) throw badRequest(`${c.name} isn't offered for ${gradeLabel(b.grade)}.`, { courseIds: "Choose courses offered for this grade." });
+    if (c.boards.length && !c.boards.includes(b.board)) throw badRequest(`${c.name} isn't offered for ${b.board.replace("_", " ").toLowerCase()}.`, { courseIds: "Choose courses offered for this board." });
+  }
+
+  const picks = b.subjectsByCourse ? checkSubjectPicks(b.grade, b.courseIds, b.subjectsByCourse, courses) : undefined;
+  const names = Object.values(picks ?? {}).flat();
+
+  const student = await db().$transaction(async (tx) => {
+    // Per-subject courses start at one unit and per-hour courses at zero; syncEnrolmentUnits sets them from the subjects.
+    const units = new Map(courses.map((c) => [c.id, c.pricing === "PER_HOUR" ? 0 : 1]));
+    const s = await tx.student.create({
+      data: {
+        code: await nextStudentCode(tx),
+        name: b.name,
+        grade: b.grade,
+        board: b.board,
+        learningMode: b.learningMode,
+        sessionType: effectiveSessionType(b.learningMode, b.sessionType),
+        fatherName: b.fatherName || null,
+        motherName: b.motherName || null,
+        parentName: b.fatherName || b.motherName || null,
+        mobile: b.mobile,
+        email: b.email || null,
+        address: b.address || null,
+        enrolments: { create: courses.map((c) => ({ courseId: c.id, units: units.get(c.id) ?? 1 })) },
+      },
+    });
+    if (names.length) await tx.studentSubject.createMany({ data: names.map((subject) => ({ studentId: s.id, subject })), skipDuplicates: true });
+    await syncEnrolmentUnits(s.id, tx);
+    if (courses.length) await ensureRecord(s.id, monthKey(), tx);
+    return s;
+  });
+  await audit(req, {
+    area: "STUDENTS",
+    action: "student.create",
+    summary: `added ${b.name} (${student.code}, ${gradeLabel(b.grade)}, ${courses.length} course${courses.length === 1 ? "" : "s"})`,
+    entityType: "Student",
+    entityId: student.id,
+  });
+  res.status(201).json({ id: student.id, code: student.code });
 });
 
 studentsRouter.get("/export", ...adminOnly, async (req, res) => {
@@ -143,6 +228,7 @@ studentsRouter.get("/export", ...adminOnly, async (req, res) => {
     { header: "Parent", value: (r) => r.parentName },
     { header: "Mobile", value: (r) => r.mobile },
     { header: "Grade", value: (r) => r.gradeLabel },
+    { header: "Board", value: (r) => (r.board ? boardLabel[r.board] : "") },
     { header: "Courses", value: (r) => r.courses.join(", ") },
     { header: "Session · mode", value: (r) => r.modeLabel },
     { header: "Attendance % (month)", value: (r) => r.attendance },
@@ -184,12 +270,24 @@ studentsRouter.get("/registrations", ...adminOnly, async (_req, res) => {
 /** Staff: students in the classes this teacher is assigned to, grouped by class. */
 studentsRouter.get("/mine", ...portalUser, async (req, res) => {
   const a = actor(req);
-  const classes = await staffClassesFor(a.id);
+  const classes = await teacherClasses(a.id);
+  // Named subjects with no class on the timetable: the students named to this teacher for them.
+  // A subject that has a class is already listed with its named students, so it is not repeated.
+  const classSubjects = new Set(classes.map((c) => `${c.grade}|${c.subject}`));
+  const subjectGroups = (await staffSubjectGroups(a.id)).filter((g) => !classSubjects.has(`${g.grade}|${g.subject}`));
   const { from } = monthBounds(monthKey());
   const out = [];
-  for (const c of classes) {
+  const groups: { key: string; label: string; where: Prisma.StudentWhereInput }[] = [
+    ...classes.map((c) => ({ key: c.key, label: c.label, where: classStudentsWhere(c, a.id) })),
+    ...subjectGroups.map((g) => ({
+      key: `subject|${g.grade}|${g.subject}`,
+      label: `${gradeLabel(g.grade)} · ${g.subject}`,
+      where: { id: { in: g.studentIds } },
+    })),
+  ];
+  for (const c of groups) {
     const students = await db().student.findMany({
-      where: classStudentsWhere(c),
+      where: c.where,
       orderBy: [{ rollNo: "asc" }, { name: "asc" }],
       select: { id: true, name: true, rollNo: true, parentName: true },
     });
@@ -225,6 +323,7 @@ studentsRouter.get("/:id", ...portalUser, async (req, res) => {
     include: {
       enrolments: { where: { endedAt: null }, include: { course: true }, orderBy: { startedAt: "asc" } },
       rfidCards: { where: { status: "ACTIVE" }, take: 1 },
+      subjects: { include: { staff: { select: { id: true, name: true } } }, orderBy: { subject: "asc" } },
     },
   });
   if (!s) throw notFound("That student");
@@ -256,6 +355,7 @@ studentsRouter.get("/:id", ...portalUser, async (req, res) => {
       motherName: s.motherName,
       mobile: s.mobile,
       email: s.email,
+      board: s.board,
       address: s.address,
       dateOfBirth: s.dateOfBirth ? s.dateOfBirth.toISOString().slice(0, 10) : null,
       gender: s.gender,
@@ -282,16 +382,21 @@ studentsRouter.get("/:id", ...portalUser, async (req, res) => {
     enrolments: s.enrolments.map((e) => ({
       id: e.id,
       courseId: e.courseId,
-      name: e.course.name,
+      name: courseTitle(e.course, s.grade),
       fee: e.course.monthlyFee,
+      pricing: e.course.pricing,
+      units: e.units,
       feeOverride: e.feeOverride,
       overrideReason: e.overrideReason,
       mandatory: e.course.isMandatory && (gradeNumber(s.grade) === 9 || gradeNumber(s.grade) === 10),
       startedAt: e.startedAt,
     })),
+    subjects: s.subjects.map((x) => ({ id: x.id, subject: x.subject, staffId: x.staffId, staffName: x.staff?.name ?? null, hoursPerMonth: x.hoursPerMonth })),
+    // Not already taken, and not the other board's course of a kind the student is already on for this grade.
     availableCourses: courses
       .filter((c) => !s.enrolments.some((e) => e.courseId === c.id))
-      .map((c) => ({ id: c.id, name: c.name, fee: c.monthlyFee })),
+      .filter((c) => !s.enrolments.some((e) => e.course.category === c.category && e.course.pricing === c.pricing))
+      .map((c) => ({ id: c.id, name: courseTitle(c, s.grade), pricing: c.pricing, fee: c.monthlyFee })),
   });
 });
 
@@ -304,6 +409,7 @@ const updateBody = z
     mobile: mobileSchema,
     email: emailSchema.or(z.literal("")),
     address: addressSchema,
+    board: z.enum(BOARDS).nullable(),
     sessionType: z.enum(SESSION_TYPES),
     learningMode: z.enum(LEARNING_MODES),
     status: z.enum(["ACTIVE", "INACTIVE"]),
@@ -311,6 +417,84 @@ const updateBody = z
   })
   .partial()
   .strict();
+
+/**
+ * Admin: the subjects a student takes and the teacher for each. The list replaces the
+ * current one: subjects left out are removed; a null teacher means "no teacher yet".
+ */
+const subjectsBody = z
+  .object({
+    subjects: z
+      .array(
+        z
+          .object({
+            subject: z.string().trim().min(1, { error: "Enter a subject." }).max(60),
+            staffId: zId.nullable(),
+            /** Hours registered per month (1-to-1 courses). Omit to leave it as it is; null clears it. */
+            hoursPerMonth: z.number().int({ error: "Whole hours only." }).min(0).max(744).nullable().optional(),
+          })
+          .strict(),
+      )
+      .max(40),
+  })
+  .strict();
+
+studentsRouter.put("/:id/subjects", ...adminOnly, async (req, res) => {
+  const id = idParam(req.params.id, "That student");
+  const { subjects } = parseBody(subjectsBody, req.body);
+  const student = await db().student.findUnique({ where: { id }, select: { id: true, name: true, grade: true } });
+  if (!student) throw notFound("That student");
+  // Only the subjects the student's grade offers (the institute's grade list).
+  const notOffered = subjects.filter((s) => !isOfferedSubject(student.grade, s.subject)).map((s) => s.subject);
+  if (notOffered.length)
+    throw badRequest(`${notOffered.join(", ")} ${notOffered.length > 1 ? "aren't" : "isn't"} offered in ${gradeLabel(student.grade)}.`, { subjects: "Remove the subjects this grade doesn't offer." });
+  if (new Set(subjects.map((s) => s.subject)).size !== subjects.length)
+    throw badRequest("A subject is listed twice.", { subjects: "Each subject can appear once." });
+  const staffIds = [...new Set(subjects.map((s) => s.staffId).filter((t): t is string => !!t))];
+  if (staffIds.length && (await db().user.count({ where: { id: { in: staffIds }, role: "STAFF" } })) !== staffIds.length)
+    throw badRequest("One of the teachers isn't on the staff list.", { subjects: "Choose a teacher from the list." });
+
+  await db().$transaction(async (tx) => {
+    await tx.studentSubject.deleteMany({ where: { studentId: id, subject: { notIn: subjects.map((s) => s.subject) } } });
+    for (const s of subjects) {
+      await tx.studentSubject.upsert({
+        where: { studentId_subject: { studentId: id, subject: s.subject } },
+        update: { staffId: s.staffId, ...(s.hoursPerMonth !== undefined ? { hoursPerMonth: s.hoursPerMonth } : {}) },
+        create: { studentId: id, subject: s.subject, staffId: s.staffId, hoursPerMonth: s.hoursPerMonth ?? null },
+      });
+    }
+    // Unit-priced courses (per subject, per hour) bill what the student takes, so their units follow
+    // this list. This month's charge follows too, unless an override set the fee.
+    const unitPriced = await tx.enrolment.findMany({
+      where: { studentId: id, endedAt: null, course: { pricing: { in: ["PER_SUBJECT", "PER_HOUR"] } } },
+      include: { course: true },
+    });
+    const subjectNames = subjects.map((s) => s.subject);
+    for (const e of unitPriced) {
+      const units = await billableUnits(id, e.course.pricing, tx);
+      if (e.units === units) continue;
+      await tx.enrolment.update({ where: { id: e.id }, data: { units } });
+      const record = await tx.feeRecord.findUnique({ where: { studentId_month: { studentId: id, month: monthKey() } } });
+      if (!record || e.feeOverride !== null) continue;
+      const line = courseLine(e.course, student.grade, units, subjectNames);
+      await tx.feeCharge.updateMany({
+        where: { recordId: record.id, courseId: e.course.id, type: "COURSE" },
+        data: { label: line.label, amount: line.base, detail: line.detail },
+      });
+      await tx.feeEvent.create({ data: { recordId: record.id, text: `${line.label}: now ${line.detail ?? formatINR(line.base)}`, actor: actor(req).name, kind: "course" } });
+      await recalc(record.id, tx);
+    }
+  });
+  await audit(req, {
+    area: "STUDENTS",
+    action: "student.subjects",
+    summary: `updated the subjects and teachers for ${student.name} (${subjects.length} subjects)`,
+    entityType: "Student",
+    entityId: id,
+    after: subjects,
+  });
+  res.json({ ok: true });
+});
 
 studentsRouter.patch("/:id", ...adminOnly, async (req, res) => {
   const id = idParam(req.params.id, "That student");
@@ -383,20 +567,29 @@ studentsRouter.post("/:id/enrolments", ...adminOnly, async (req, res) => {
   if (!course || course.archivedAt) throw notFound("That course");
   if (!course.grades.includes(s.grade)) throw badRequest(`${course.name} isn't offered for ${gradeLabel(s.grade)}.`);
   if (await db().enrolment.findFirst({ where: { studentId: id, courseId, endedAt: null } })) throw conflict("Already enrolled in this course.");
+  // One course per kind for a grade: CBSE and State board courses for the same grade are alternatives, not both.
+  const clash = await db().enrolment.findFirst({
+    where: { studentId: id, endedAt: null, course: { id: { not: courseId }, category: course.category, pricing: course.pricing, grades: { has: s.grade } } },
+    include: { course: true },
+  });
+  if (clash) throw conflict(`${courseTitle(clash.course, s.grade)} is already taken for this grade. Remove it first, then add this one.`);
+  // Unit-priced courses bill what the student takes now (subjects, or hours); a flat course bills once.
+  const units = await billableUnits(id, course.pricing);
+  const line = courseLine(course, s.grade, units, await studentSubjectNames(id));
   await db().$transaction(async (tx) => {
-    await tx.enrolment.create({ data: { studentId: id, courseId } });
+    await tx.enrolment.create({ data: { studentId: id, courseId, units } });
     if (s.status === "INACTIVE") await tx.student.update({ where: { id }, data: { status: "ACTIVE" } });
     // The current month's record picks up the new course straight away.
     const record = await tx.feeRecord.findUnique({ where: { studentId_month: { studentId: id, month: monthKey() } } });
     if (record) {
-      await tx.feeCharge.create({ data: { recordId: record.id, type: "COURSE", label: course.name, amount: course.monthlyFee, courseId } });
-      await tx.feeEvent.create({ data: { recordId: record.id, text: `${course.name} added`, actor: actor(req).name, amount: course.monthlyFee, kind: "course" } });
+      await tx.feeCharge.create({ data: { recordId: record.id, type: "COURSE", label: line.label, detail: line.detail, amount: line.base, courseId } });
+      await tx.feeEvent.create({ data: { recordId: record.id, text: `${line.label} added`, actor: actor(req).name, amount: line.base, kind: "course" } });
       await recalc(record.id, tx);
     } else {
       await ensureRecord(id, monthKey(), tx);
     }
   });
-  await audit(req, { area: "STUDENTS", action: "enrolment.add", summary: `enrolled ${s.name} in ${course.name}`, entityType: "Student", entityId: id });
+  await audit(req, { area: "STUDENTS", action: "enrolment.add", summary: `enrolled ${s.name} in ${courseTitle(course, s.grade)} (${formatINR(line.base)} a month)`, entityType: "Student", entityId: id });
   res.status(201).json({ ok: true });
 });
 
@@ -407,8 +600,21 @@ studentsRouter.delete("/:id/enrolments/:enrolmentId", ...adminOnly, async (req, 
   if (!e) throw notFound("That enrolment");
   const g = gradeNumber(e.student.grade);
   if (e.course.isMandatory && (g === 9 || g === 10)) throw conflict(`${e.course.name} is mandatory for ${gradeLabel(e.student.grade)}.`);
-  await db().enrolment.update({ where: { id: enrolmentId }, data: { endedAt: new Date() } });
-  await audit(req, { area: "STUDENTS", action: "enrolment.remove", summary: `removed ${e.student.name} from ${e.course.name}`, entityType: "Student", entityId: id });
+  const title = courseTitle(e.course, e.student.grade);
+  await db().$transaction(async (tx) => {
+    await tx.enrolment.update({ where: { id: enrolmentId }, data: { endedAt: new Date() } });
+    // This month's fee stops charging the course straight away. Earlier months stay as they were billed.
+    const record = await tx.feeRecord.findUnique({ where: { studentId_month: { studentId: id, month: monthKey() } } });
+    if (record) {
+      const charges = await tx.feeCharge.findMany({ where: { recordId: record.id, courseId: e.courseId, type: { in: ["COURSE", "OVERRIDE"] } }, select: { id: true, amount: true } });
+      if (charges.length) {
+        await tx.feeCharge.deleteMany({ where: { id: { in: charges.map((c) => c.id) } } });
+        await tx.feeEvent.create({ data: { recordId: record.id, text: `${title} removed`, actor: actor(req).name, amount: -charges.reduce((n, c) => n + c.amount, 0), kind: "course" } });
+        await recalc(record.id, tx);
+      }
+    }
+  });
+  await audit(req, { area: "STUDENTS", action: "enrolment.remove", summary: `removed ${e.student.name} from ${title}`, entityType: "Student", entityId: id });
   res.json({ ok: true });
 });
 

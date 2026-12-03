@@ -32,6 +32,12 @@ export const SESSION_OPTIONS = [
   { value: "ONLINE", label: "Online" },
 ] as const;
 
+/** The boards the price list covers. NIOS, IGCSE and IB are not offered on the website form. */
+export const BOARD_OPTIONS = [
+  { value: "CBSE", label: "CBSE" },
+  { value: "STATE_BOARD", label: "State board" },
+] as const;
+
 export const NAME_MAX = 100;
 export const ADDRESS_MAX = 200;
 export const SCHOOL_MAX = 120;
@@ -84,9 +90,11 @@ export const registrationSchema = z
       }, `The student must be between ${STUDENT_AGE_MIN} and ${STUDENT_AGE_MAX} years old.`),
     gender: z.enum(["MALE", "FEMALE", "OTHER"], { error: "Choose the student's gender." }),
     address: z.string().trim().min(1, "Enter the residential address.").max(ADDRESS_MAX, `Use at most ${ADDRESS_MAX} characters.`),
+    board: z.enum(["CBSE", "STATE_BOARD"], { error: "Choose the board." }),
+    learningMode: z.enum(["GROUP", "ONE_ON_ONE"], { error: "Choose the learning mode." }),
     courseIds: z.array(z.string()).min(1, "Choose at least one course.").max(12),
-    learningMode: z.enum(["GROUP", "ONE_ON_ONE"], { error: "Choose a learning mode." }),
-    sessionType: z.enum(["OFFLINE", "ONLINE"], { error: "Choose a session type." }),
+    subjectsByCourse: z.record(z.string(), z.array(z.string().min(1)).min(1, "Choose at least one subject.")),
+    sessionType: z.enum(["OFFLINE", "ONLINE"], { error: "Choose the session type." }),
   })
   .strict();
 

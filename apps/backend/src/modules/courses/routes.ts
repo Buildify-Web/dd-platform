@@ -1,14 +1,30 @@
-import { COURSE_CATEGORIES, courseNameSchema, formatINR, type Grade, gradeLabel, gradeNumber, gradesAllowedFor, longTextSchema, rupeesSchema } from "@dd/shared/domain";
+import {
+  BOARDS,
+  COURSE_CATEGORIES,
+  COURSE_PRICINGS,
+  courseNameSchema,
+  formatINR,
+  type Grade,
+  gradeLabel,
+  gradeNumber,
+  gradesAllowedFor,
+  LEARNING_MODES,
+  longTextSchema,
+  rupeesSchema,
+  tuitionSubjectsOfGrade,
+} from "@dd/shared/domain";
 import { Router } from "express";
 import * as z from "zod";
 import { dbDate, todayIst, ymd } from "../../lib/dates";
 import { db } from "../../lib/db";
 import { badRequest, conflict, notFound } from "../../lib/errors";
 import { adminOnly } from "../../middleware/auth";
-import { idParam, parseBody, zDate } from "../../middleware/validate";
+import { idParam, parseBody, parseQuery, zDate } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { notifyParents } from "../../services/notify";
+import { subjectsOf } from "../roster/catalogue";
 import { zGrade } from "../common";
+import { courseTitle } from "@dd/shared/domain";
 
 /**
  * /v1/courses and /v1/competitions (admin). Fees are editable at any time; every change is
@@ -17,17 +33,62 @@ import { zGrade } from "../common";
 export const coursesRouter = Router();
 coursesRouter.use(adminOnly);
 
+const courseShape = {
+  name: courseNameSchema,
+  category: z.enum(COURSE_CATEGORIES),
+  grades: z.array(zGrade).min(1, { error: "Choose at least one grade." }),
+  /** Empty = offered for any board. */
+  boards: z.array(z.enum(BOARDS)).max(BOARDS.length),
+  learningMode: z.enum(LEARNING_MODES),
+  pricing: z.enum(COURSE_PRICINGS),
+  /** Subjects for each grade the course is offered for, e.g. {"LKG": ["English", "Maths"]}. */
+  gradeSubjects: z.record(z.string().max(20), z.array(z.string().trim().min(1).max(60)).max(20)),
+  monthlyFee: rupeesSchema,
+  isMandatory: z.boolean(),
+  published: z.boolean(),
+};
+
+/** New course: anything left out takes its default. */
 const courseBody = z
   .object({
-    name: courseNameSchema,
-    category: z.enum(COURSE_CATEGORIES),
-    grades: z.array(zGrade).min(1, { error: "Choose at least one grade." }),
-    subjects: z.array(z.string().trim().min(1).max(60)).max(10).default([]),
-    monthlyFee: rupeesSchema,
-    isMandatory: z.boolean().default(false),
-    published: z.boolean().default(true),
+    ...courseShape,
+    boards: courseShape.boards.default([]),
+    learningMode: courseShape.learningMode.default("GROUP"),
+    pricing: courseShape.pricing.default("FLAT"),
+    gradeSubjects: courseShape.gradeSubjects.default({}),
+    isMandatory: courseShape.isMandatory.default(false),
+    published: courseShape.published.default(true),
   })
   .strict();
+
+/** Edit: only the fields sent change. (Defaults here would silently reset e.g. pricing.) */
+const courseUpdateBody = z.object(courseShape).partial().strict();
+
+/**
+ * Per-grade subject lists. Each key must be a grade the course is offered for. Blank entries are
+ * dropped and duplicates removed. A key for any other grade is rejected, never moved.
+ */
+export function cleanGradeSubjects(grades: string[], input: Record<string, string[]>, noList = false): Record<string, string[]> {
+  const notOffered = Object.keys(input).filter((g) => !grades.includes(g));
+  if (notOffered.length)
+    throw badRequest("Subjects are set for a grade this course isn't offered for.", { gradeSubjects: "Remove the subjects for grades the course isn't offered for." });
+  const cleaned = Object.fromEntries(
+    Object.entries(input)
+      .map(([g, list]): [string, string[]] => [g, [...new Set(list.map((s) => s.trim()).filter(Boolean))]])
+      .filter(([, list]) => list.length > 0),
+  );
+  // Olympiad and one-to-one courses are billed as a whole: they take no subject list.
+  if (noList && Object.keys(cleaned).length)
+    throw badRequest("This kind of course takes no subject list.", { gradeSubjects: "Remove the subjects: this course is billed as a whole." });
+  // Every subject must be one the grade offers (the institute's grade list).
+  for (const [g, list] of Object.entries(cleaned)) {
+    const offered = tuitionSubjectsOfGrade(g as Grade);
+    const bad = list.filter((s) => !offered.includes(s));
+    if (bad.length)
+      throw badRequest(`${bad.join(", ")} ${bad.length > 1 ? "aren't" : "isn't"} offered in ${gradeLabel(g as Grade)}.`, { gradeSubjects: "Choose subjects from the list for this grade." });
+  }
+  return cleaned;
+}
 
 function checkGrades(category: (typeof COURSE_CATEGORIES)[number], grades: string[]) {
   const allowed = gradesAllowedFor(category);
@@ -41,37 +102,61 @@ coursesRouter.get("/", async (_req, res) => {
     orderBy: [{ archivedAt: { sort: "desc", nulls: "first" } }, { category: "asc" }, { name: "asc" }],
     include: { _count: { select: { enrolments: { where: { endedAt: null } } } } },
   });
+  // Active enrolments per course, split by the student's grade (for the by-grade view).
+  const open = await db().enrolment.findMany({ where: { endedAt: null }, select: { courseId: true, student: { select: { grade: true } } } });
+  const byCourse = new Map<string, Record<string, number>>();
+  for (const e of open) {
+    const counts = byCourse.get(e.courseId) ?? {};
+    counts[e.student.grade] = (counts[e.student.grade] ?? 0) + 1;
+    byCourse.set(e.courseId, counts);
+  }
   res.json({
     rows: courses.map((c) => ({
+      studentsByGrade: byCourse.get(c.id) ?? {},
       id: c.id,
       name: c.name,
       category: c.category,
       grades: c.grades,
+      boards: c.boards,
+      learningMode: c.learningMode,
+      pricing: c.pricing,
       subjects: c.subjects,
+      gradeSubjects: c.gradeSubjects,
       monthlyFee: c.monthlyFee,
       isMandatory: c.isMandatory,
       published: c.published,
       archived: !!c.archivedAt,
+      imported: !!c.sourceKey,
       students: c._count.enrolments,
     })),
   });
 });
 
 coursesRouter.post("/", async (req, res) => {
-  const body = parseBody(courseBody, req.body);
+  const { gradeSubjects: lists, ...body } = parseBody(courseBody, req.body);
   checkGrades(body.category, body.grades);
-  const c = await db().course.create({ data: body });
-  await audit(req, { area: "COURSES", action: "course.create", summary: `created the course ${c.name} (${formatINR(c.monthlyFee)}/month)`, entityType: "Course", entityId: c.id, after: body });
+  const gradeSubjects = cleanGradeSubjects(body.grades, lists, body.category === "OLYMPIAD" || body.pricing === "PER_HOUR");
+  const c = await db().course.create({ data: { ...body, gradeSubjects, subjects: subjectsOf(gradeSubjects) } });
+  await audit(req, { area: "COURSES", action: "course.create", summary: `created the course ${c.name} (${formatINR(c.monthlyFee)}/month)`, entityType: "Course", entityId: c.id, after: { ...body, gradeSubjects } });
   res.status(201).json({ id: c.id });
 });
 
 coursesRouter.patch("/:id", async (req, res) => {
   const id = idParam(req.params.id, "That course");
-  const body = parseBody(courseBody.partial().strict(), req.body);
+  const { gradeSubjects: lists, ...body } = parseBody(courseUpdateBody, req.body);
   const before = await db().course.findUnique({ where: { id } });
   if (!before) throw notFound("That course");
   checkGrades(body.category ?? before.category, body.grades ?? before.grades);
-  const after = await db().course.update({ where: { id }, data: body });
+  // Subject lists follow the grades: a grade dropped from the course loses its list.
+  const grades = body.grades ?? before.grades;
+  const stored = Object.fromEntries(Object.entries(before.gradeSubjects as Record<string, string[]>).filter(([g]) => grades.includes(g as Grade)));
+  const category = body.category ?? before.category;
+  const pricing = body.pricing ?? before.pricing;
+  const gradeSubjects = lists !== undefined || body.grades !== undefined ? cleanGradeSubjects(grades, lists ?? stored, category === "OLYMPIAD" || pricing === "PER_HOUR") : undefined;
+  const after = await db().course.update({
+    where: { id },
+    data: { ...body, ...(gradeSubjects ? { gradeSubjects, subjects: subjectsOf(gradeSubjects) } : {}) },
+  });
   await audit(req, {
     area: "COURSES",
     action: "course.update",
@@ -99,13 +184,58 @@ coursesRouter.post("/:id/archive", async (req, res) => {
 });
 
 /**
+ * The active students of one grade who take one subject (from their subject list), with the teacher
+ * for that subject, the courses they are enrolled in, and the parent's contact. The Courses page links
+ * each grade's subjects here.
+ */
+coursesRouter.get("/by-subject", async (req, res) => {
+  const q = parseQuery(z.object({ grade: zGrade, subject: z.string().trim().min(1).max(60) }), req.query);
+  const rows = await db().studentSubject.findMany({
+    where: { subject: q.subject, student: { grade: q.grade, status: "ACTIVE" } },
+    orderBy: { student: { name: "asc" } },
+    select: {
+      staff: { select: { name: true } },
+      student: {
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          board: true,
+          parentName: true,
+          mobile: true,
+          enrolments: { where: { endedAt: null }, select: { course: { select: { name: true, category: true, pricing: true, boards: true } } } },
+        },
+      },
+    },
+  });
+  res.json({
+    grade: q.grade,
+    subject: q.subject,
+    students: rows.map((r) => ({
+      id: r.student.id,
+      code: r.student.code,
+      name: r.student.name,
+      board: r.student.board,
+      parentName: r.student.parentName,
+      mobile: r.student.mobile,
+      teacher: r.staff?.name ?? null,
+      courses: r.student.enrolments.map((e) => courseTitle(e.course, q.grade)),
+    })),
+  });
+});
+
+/**
  * Roster for one course: students waiting for approval (registrations that chose it), active
  * students enrolled in it with the teacher allocated to each, and the teachers who teach it.
+ * With ?grade=, only that grade is returned (a grade the course isn't offered for is ignored).
+ * gradeCounts gives the active students per offered grade, for the grade picker.
  */
 coursesRouter.get("/:id/roster", async (req, res) => {
   const id = idParam(req.params.id, "That course");
+  const { grade: requested } = parseQuery(z.object({ grade: zGrade.optional() }), req.query);
   const course = await db().course.findUnique({ where: { id }, select: { id: true, name: true, grades: true, monthlyFee: true, archivedAt: true } });
   if (!course) throw notFound("That course");
+  const grade = requested && course.grades.includes(requested) ? requested : null;
 
   const [regs, enrolments, assignments] = await Promise.all([
     db().registration.findMany({ where: { type: "STUDENT", status: { in: ["PENDING", "INFO_REQUESTED"] } }, orderBy: { submittedAt: "asc" } }),
@@ -132,9 +262,13 @@ coursesRouter.get("/:id/roster", async (req, res) => {
     }),
   ]);
 
+  const gradeCounts = Object.fromEntries(course.grades.map((g) => [g, 0])) as Record<string, number>;
+  for (const e of enrolments) gradeCounts[e.student.grade] = (gradeCounts[e.student.grade] ?? 0) + 1;
+
   const pending = regs
     .map((r) => ({ r, d: (r.data ?? {}) as Record<string, unknown> }))
     .filter(({ d }) => Array.isArray(d.courseIds) && (d.courseIds as unknown[]).includes(id))
+    .filter(({ d }) => !grade || d.grade === grade)
     .map(({ r, d }) => ({
       id: r.id,
       code: r.code,
@@ -151,6 +285,7 @@ coursesRouter.get("/:id/roster", async (req, res) => {
   const allocatedCount = new Map<string, number>();
   const students = enrolments
     .map((e) => e.student)
+    .filter((s) => !grade || s.grade === grade)
     .sort((a, b) => a.grade.localeCompare(b.grade) || a.name.localeCompare(b.name))
     .map((s) => {
       const alloc = s.allocations[0];
@@ -168,10 +303,13 @@ coursesRouter.get("/:id/roster", async (req, res) => {
 
   res.json({
     course: { id: course.id, name: course.name, grades: course.grades, monthlyFee: course.monthlyFee, archived: !!course.archivedAt },
+    grade,
+    gradeCounts,
     pending,
     students,
     // One row per teacher, however many grades they teach this course in.
     staff: [...assignments
+      .filter((a) => !grade || a.grade === grade)
       .reduce((byStaff, a) => {
         const row = byStaff.get(a.staffId) ?? { staffId: a.staffId, name: a.staff.name, subjects: [] as string[], grades: [] as Grade[] };
         const subject = a.subject || a.staff.subject || "";
@@ -363,4 +501,18 @@ competitionsRouter.post("/:id/archive", async (req, res) => {
   if (!c) throw notFound("That competition");
   await audit(req, { area: "COURSES", action: archived ? "competition.archive" : "competition.restore", summary: `${archived ? "archived" : "restored"} the competition ${c.name}`, entityType: "Competition", entityId: id });
   res.json({ ok: true });
+});
+
+// ───────────────────────────── Public catalogue (website) ─────────────────────────────
+
+/** Published courses for the public website. No login; only the fields the site shows. */
+export const publicCoursesRouter = Router();
+
+publicCoursesRouter.get("/", async (_req, res) => {
+  const rows = await db().course.findMany({
+    where: { archivedAt: null, published: true },
+    orderBy: [{ name: "asc" }],
+    select: { id: true, name: true, category: true, grades: true, boards: true, learningMode: true, pricing: true, monthlyFee: true, isMandatory: true, subjects: true, gradeSubjects: true },
+  });
+  res.json({ rows });
 });

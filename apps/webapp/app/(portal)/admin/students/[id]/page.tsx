@@ -1,10 +1,10 @@
-import { ageOn, attendanceStatusLabel, formatINR, genderLabel, isGender, learningModeLabel, monthKey, sessionLabel, sessionTypeLabel, type AttendanceSession, type AttendanceStatus, type FeeStatus } from "@dd/shared/domain";
+import { ageOn, attendanceStatusLabel, boardLabel, formatINR, genderLabel, isGender, learningModeLabel, monthKey, sessionLabel, sessionTypeLabel, type AttendanceSession, type AttendanceStatus, subjectsOfGrade, type FeeStatus } from "@dd/shared/domain";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { btn, Card, cx, Empty, LinkTabs, Pill, StatCard, Table, td, th } from "@/components/ui/kit";
+import { BackLink, btn, Card, cx, Empty, LinkTabs, Pill, StatCard, Table, td, th } from "@/components/ui/kit";
 import { api, param, type SearchParams } from "@/lib/api";
 import { requireAdmin } from "@/lib/portal";
-import { CoursesManager, DeleteStudentButton, OverviewForm, StatusToggle, type StudentDetail } from "./StudentForms";
+import { CoursesManager, DeleteStudentButton, OverviewForm, StatusToggle, SubjectsEditor, type StudentDetail } from "./StudentForms";
 
 export const metadata: Metadata = { title: "Student profile" };
 
@@ -28,8 +28,9 @@ type Profile = {
     homework: { done: number; total: number };
     lastTest: { score: number; max: number; label: string } | null;
   };
-  enrolments: { id: string; courseId: string; name: string; fee: number; feeOverride: number | null; overrideReason: string | null; mandatory: boolean }[];
-  availableCourses: { id: string; name: string; fee: number }[];
+  enrolments: { id: string; courseId: string; name: string; fee: number; pricing: string; units: number; feeOverride: number | null; overrideReason: string | null; mandatory: boolean }[];
+  availableCourses: { id: string; name: string; pricing: string; fee: number }[];
+  subjects: { id: string; subject: string; staffId: string | null; staffName: string | null; hoursPerMonth: number | null }[];
 };
 
 const mask = (m: string) => (m.length === 10 ? `${m.slice(0, 2)}XXXXXX${m.slice(-2)}` : m);
@@ -46,15 +47,20 @@ export default async function StudentProfilePage({ params, searchParams }: { par
   const tab = param((await searchParams).tab) || "overview";
   const p = await api<Profile>(`/v1/students/${id}`);
   const s = p.student;
+  // The teacher list is only needed for the subjects tab.
+  const teachers = tab === "subjects" ? (await api<{ rows: { id: string; name: string }[] }>("/v1/staff")).rows : [];
+  // The subjects this student's grade offers (the institute's grade list). The Subjects tab only offers these.
+  const subjectOptions = tab === "subjects" ? subjectsOfGrade(s.grade) : [];
   const age = s.dateOfBirth ? ageOn(s.dateOfBirth) : null;
   const personal = [age !== null ? `${age} yrs` : null, isGender(s.gender) ? genderLabel[s.gender] : null, s.schoolName ? `School: ${s.schoolName}` : null].filter(Boolean).join(" · ");
-  const meta = [s.code, s.gradeLabel, personal || null, sessionTypeLabel(s.sessionType), learningModeLabel(s.learningMode), s.rfid ? `RFID ${rfidShort(s.rfid)}` : "No RFID card", s.parentName ? `Parent: ${s.parentName}` : null, mask(s.mobile)]
+  const meta = [s.code, s.gradeLabel, s.board ? boardLabel[s.board] : null, personal || null, sessionTypeLabel(s.sessionType), learningModeLabel(s.learningMode), s.rfid ? `RFID ${rfidShort(s.rfid)}` : "No RFID card", s.parentName ? `Parent: ${s.parentName}` : null, mask(s.mobile)]
     .filter(Boolean)
     .join(" · ");
   const base = `/admin/students/${id}`;
 
   return (
     <>
+      <BackLink href="/admin/students" label="Back to students" />
       <p className="mb-2 text-[12.5px] text-muted">
         <Link href="/admin/students" className="hover:text-ink">
           Students
@@ -94,7 +100,7 @@ export default async function StudentProfilePage({ params, searchParams }: { par
         <StatCard
           label="Outstanding fee"
           value={formatINR(p.stats.outstanding)}
-          sub={<span className={p.stats.outstanding ? "text-danger" : "text-brand"}>{p.stats.feeStatus === "PARTIAL" ? `Partial · ${month()}` : p.stats.feeStatus === "UNPAID" ? `Unpaid · ${month()}` : p.stats.outstanding ? "Earlier months" : "All paid"}</span>}
+          sub={<span className={p.stats.outstanding ? "text-danger" : "text-brand"}>{p.stats.feeStatus === "PARTIAL" ? `Partial · ${month()}` : p.stats.feeStatus === "UNPAID" ? `Unpaid · ${month()}` : p.stats.feeStatus === "NOT_ALLOCATED" ? `No fee allocated · ${month()}` : p.stats.outstanding ? "Earlier months" : "All paid"}</span>}
           href={`/admin/fees/${s.id}`}
         />
         <StatCard label="Homework done" value={`${p.stats.homework.done}/${p.stats.homework.total}`} sub="this month" />
@@ -107,6 +113,7 @@ export default async function StudentProfilePage({ params, searchParams }: { par
           tabs={[
             { key: "overview", label: "Overview", href: base },
             { key: "courses", label: "Courses", href: `${base}?tab=courses` },
+            { key: "subjects", label: "Subjects & teachers", href: `${base}?tab=subjects` },
             { key: "fees", label: "Fees", href: `${base}?tab=fees` },
             { key: "attendance", label: "Attendance", href: `${base}?tab=attendance` },
             { key: "homework", label: "Homework", href: `${base}?tab=homework` },
@@ -116,6 +123,7 @@ export default async function StudentProfilePage({ params, searchParams }: { par
         <div className="pt-4">
           {tab === "overview" && <OverviewForm s={s} />}
           {tab === "courses" && <CoursesManager studentId={s.id} enrolments={p.enrolments} available={p.availableCourses} />}
+          {tab === "subjects" && <SubjectsEditor studentId={s.id} subjects={p.subjects.map((x) => ({ subject: x.subject, staffId: x.staffId, hoursPerMonth: x.hoursPerMonth }))} teachers={teachers} subjectOptions={subjectOptions} />}
           {tab === "fees" && <FeesTab id={s.id} outstanding={p.stats.outstanding} status={p.stats.feeStatus} />}
           {tab === "attendance" && <AttendanceTab id={s.id} />}
           {tab === "homework" && <HomeworkTab id={s.id} />}
@@ -132,7 +140,7 @@ function FeesTab({ id, outstanding, status }: { id: string; outstanding: number;
       <div>
         <p className="text-[14px]">
           Outstanding: <span className="font-semibold">{formatINR(outstanding)}</span>
-          {status && <Pill className="ml-2" tone={status === "PAID" ? "green" : status === "PARTIAL" ? "sun" : "red"}>{status === "PAID" ? "Paid" : status === "PARTIAL" ? "Paid partially" : "Unpaid"} · this month</Pill>}
+          {status && <Pill className="ml-2" tone={status === "PAID" ? "green" : status === "PARTIAL" ? "sun" : status === "NOT_ALLOCATED" ? "grey" : "red"}>{status === "PAID" ? "Paid" : status === "PARTIAL" ? "Paid partially" : status === "NOT_ALLOCATED" ? "No fee allocated" : "Unpaid"} · this month</Pill>}
         </p>
         <p className="mt-1 text-[12.5px] text-muted">Record payments, overrides, one-time charges and reminders on the fee record.</p>
       </div>

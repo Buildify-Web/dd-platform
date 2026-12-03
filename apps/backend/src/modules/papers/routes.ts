@@ -10,7 +10,7 @@ import { idParam, parseBody, parseQuery, zId } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { removeFile } from "../../services/files";
 import { notifyAdmins, notifyParents, notifyUsers } from "../../services/notify";
-import { assertClassAccess, assertStudentAccess, classLabel, classStudentIds, classStudentsWhere } from "../../services/scope";
+import { assertClassAccess, assertStudentAccess, classLabel, classStudentIds, classStudentsWhere, teacherOf } from "../../services/scope";
 import { zClass, zGrade, zOptionalId } from "../common";
 
 const sizeLabel = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
@@ -43,7 +43,7 @@ assignmentsRouter.get("/", async (req, res) => {
   const files = new Map((await db().storedFile.findMany({ where: { id: { in: rows.map((r) => r.fileId) } } })).map((f) => [f.id, f]));
   const out = [];
   for (const r of rows) {
-    const total = r.studentId ? 1 : await db().student.count({ where: classStudentsWhere(r) });
+    const total = r.studentId ? 1 : await db().student.count({ where: classStudentsWhere(r, teacherOf(a)) });
     const f = files.get(r.fileId);
     out.push({
       id: r.id,
@@ -79,7 +79,7 @@ assignmentsRouter.post("/", async (req, res) => {
     include: { course: true },
   });
   const label = classLabel(r.grade, r.course.name, r.subject);
-  await notifyParents(body.studentId ? [body.studentId] : await classStudentIds(body), {
+  await notifyParents(body.studentId ? [body.studentId] : await classStudentIds(body, teacherOf(a)), {
     category: "HOMEWORK",
     title: `New assignment · ${r.subject || r.course.name}`,
     body: `${r.title}. Open it in the app; email your answers to your teacher.`,

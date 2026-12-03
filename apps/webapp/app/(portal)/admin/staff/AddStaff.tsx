@@ -1,11 +1,11 @@
 "use client";
 
 import { emailSchema } from "@dd/shared/auth";
-import { mobileIssue, personNameSchema } from "@dd/shared/domain";
+import { mobileIssue, personNameSchema, ALL_SUBJECTS } from "@dd/shared/domain";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { IPlus } from "@/components/portal/icons";
-import { Dialog, Field, useAction } from "@/components/ui/client";
+import { Dialog, Field, SelectBox, useAction } from "@/components/ui/client";
 import { btn, inputCls } from "@/components/ui/kit";
 import { createStaff } from "@/lib/actions";
 
@@ -19,7 +19,7 @@ export function AddStaffButton() {
   const [pending, run] = useAction();
   const errors: Record<string, string | undefined> = {
     name: personNameSchema.safeParse(f.name).success ? undefined : "Letters, . and spaces only.",
-    email: emailSchema.safeParse(f.email).success ? undefined : "Enter a valid email address.",
+    email: !f.email || emailSchema.safeParse(f.email).success ? undefined : "Enter a valid email address.",
     mobile: mobileIssue(f.mobile) ?? undefined,
   };
   const err = (k: string) => server[k] || (touched ? errors[k] : undefined);
@@ -41,8 +41,8 @@ export function AddStaffButton() {
             e.preventDefault();
             setTouched(true);
             if (Object.values(errors).some(Boolean)) return;
-            void run(() => createStaff({ ...f, subject: f.subject.trim() }), {
-              success: "Teacher added. Login details were emailed.",
+            void run(() => createStaff({ ...f, email: f.email.trim(), subject: f.subject.trim() }), {
+              success: f.email ? "Teacher added. Login details were emailed." : "Teacher added. Give them a login later from their page.",
               onOk: (d) => (setOpen(false), router.push(`/admin/staff/${d.id}`)),
               onError: (x) => setServer(x.fields ?? {}),
             });
@@ -50,18 +50,32 @@ export function AddStaffButton() {
         >
           {field("name", "Full name")}
           <div className="grid gap-4 sm:grid-cols-2">
-            {field("email", "Email (username)", "email")}
+            {field("email", "Email (username, optional)", "email", false)}
             {field("mobile", "Mobile", "numeric")}
           </div>
-          {field("subject", "Subject", undefined, false)}
-          <p className="text-[12.5px] text-muted">They get an email with a temporary password and activate their account at the staff portal. Then assign their grades and courses.</p>
+          <Field label="Subject" error={err("subject")}>
+            {(id) => (
+              <SelectBox
+                id={id}
+                value={f.subject}
+                placeholder="No subject"
+                onChange={(v) => (setF((x) => ({ ...x, subject: v })), setServer({}))}
+                options={ALL_SUBJECTS.map((x) => ({ value: x, label: x }))}
+              />
+            )}
+          </Field>
+          <p className="text-[12.5px] text-muted">
+            {f.email
+              ? "They get an email with a temporary password and activate their account at the staff portal. Then assign their grades and courses."
+              : "Without an email the teacher is added with no login. Their subjects and students still work, and you can give them a login later from their page."}
+          </p>
           <div className="flex justify-end gap-2">
             <button type="button" className={btn.white} onClick={() => setOpen(false)}>
               Cancel
             </button>
             <button type="submit" className={btn.dark} disabled={pending}>
               {pending && <span className="spinner" />}
-              Add & send login
+              {f.email ? "Add & send login" : "Add teacher"}
             </button>
           </div>
         </form>

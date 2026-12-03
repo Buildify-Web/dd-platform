@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { btn } from "@/components/ui/kit";
+import { BackLink, btn } from "@/components/ui/kit";
 import { api } from "@/lib/api";
 import { getMeta, requireAdmin } from "@/lib/portal";
 import { RegistrationReview, type Registration } from "./RegistrationReview";
@@ -14,6 +14,7 @@ export default async function ReviewRegistrationPage({ params }: { params: Promi
   const [r, meta] = await Promise.all([api<Registration>(`/v1/approvals/registrations/${id}`), getMeta("admin")]);
   return (
     <>
+      <BackLink href="/admin/approvals" label="Back to approvals" />
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <h1 className="flex flex-wrap items-baseline gap-x-3 text-[clamp(1.4rem,2.2vw,1.65rem)] font-normal">
           {r.type === "STUDENT" ? "Review registration" : "Review staff registration"}

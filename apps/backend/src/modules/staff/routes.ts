@@ -1,6 +1,6 @@
 import type { Prisma } from "@dd/db";
 import { emailSchema } from "@dd/shared/auth";
-import { addressSchema, gradeLabel, gradeNumber, mobileSchema, personNameSchema } from "@dd/shared/domain";
+import { addressSchema, gradeLabel, gradeNumber, mobileSchema, personNameSchema, staffSubjectSchema } from "@dd/shared/domain";
 import { Router } from "express";
 import * as z from "zod";
 import { nextStaffCode } from "../../lib/codes";
@@ -12,7 +12,8 @@ import { actor, adminOnly } from "../../middleware/auth";
 import { idParam, parseBody, parseQuery, zId, zSearch, zTime } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { applyRows, currentRows, diffRows, flattenSelections, teachingCatalog, toSelections, validateRows } from "../../services/teaching";
-import { classStudentsWhere, staffClasses } from "../../services/scope";
+import { assignedStudentsWhere, classKey, classStudentsWhere, staffClasses, teacherAttendanceGroups } from "../../services/scope";
+import { assertNoClashes, assertSlotTimes, rowLabel } from "../../services/timetable";
 import { issueTemporaryPassword, processPasswordHelp } from "../auth/service";
 import { revokeAllSessions } from "../auth/sessions";
 import { maskMobile, zGrade } from "../common";
@@ -27,16 +28,26 @@ staffRouter.use(adminOnly);
 /** Did this teacher mark attendance today for every class they have today (or any class)? */
 async function attendanceDoneToday(staffId: string) {
   const today = dbDate(todayIst());
-  const rows = await db().teachingAssignment.findMany({ where: { staffId }, select: { grade: true, courseId: true } });
-  if (!rows.length) return null;
-  for (const r of rows) {
-    const marked = await db().attendanceRecord.count({ where: { date: today, student: classStudentsWhere(r) } });
+  // Attendance is taken per course, for the teacher's students in it (the same students the attendance sheet lists).
+  const groups = await teacherAttendanceGroups(staffId);
+  if (!groups.length) return null;
+  for (const g of groups) {
+    const marked = await db().attendanceRecord.count({ where: { date: today, student: classStudentsWhere({ grade: g.grade, courseId: g.courseId }, staffId) } });
     if (!marked) return false;
   }
   return true;
 }
 
 const listQuery = z.object({ q: zSearch, filter: z.enum(["all", "active", "unassigned"]).default("all") });
+
+/** Roster subjects a teacher teaches, and the active students in them. */
+async function rosterOf(staffId: string) {
+  const lines = await db().studentSubject.findMany({
+    where: { staffId, student: { status: "ACTIVE" } },
+    select: { subject: true, studentId: true, student: { select: { id: true, code: true, name: true, grade: true } } },
+  });
+  return lines;
+}
 
 async function staffRows(q: z.infer<typeof listQuery>) {
   const where: Prisma.UserWhereInput = { role: "STAFF" };
@@ -51,16 +62,19 @@ async function staffRows(q: z.infer<typeof listQuery>) {
   return Promise.all(
     users.map(async (u) => {
       const grades = [...new Set(u.teachingAssignments.map((t) => t.grade))].sort((a, b) => gradeNumber(a) - gradeNumber(b));
-      const courses = [...new Set(u.teachingAssignments.map((t) => t.subject || t.course.name))];
-      const students = u.teachingAssignments.length
-        ? await db().student.count({ where: { OR: u.teachingAssignments.map((t) => classStudentsWhere(t)) } })
-        : 0;
+      const roster = await rosterOf(u.id);
+      const courses = [...new Set([...u.teachingAssignments.map((t) => t.subject || t.course.name), ...roster.map((r) => r.subject)])];
+      // Students in this teacher's classes or in a subject they teach (each student counted once).
+      const students = await db().student.count({
+        where: assignedStudentsWhere(u.id),
+      });
       return {
         id: u.id,
         name: u.name,
         mobile: maskMobile(u.mobile),
         subject: u.subject,
         email: u.email,
+        hasLogin: !!u.email,
         grades: grades.map((g) => gradeLabel(g).replace("Grade ", "")),
         gradesLabel: grades.length ? `Grade ${grades.map((g) => gradeLabel(g).replace("Grade ", "")).join(", ")}` : "—",
         courses,
@@ -110,7 +124,8 @@ staffRouter.get("/:id", async (req, res) => {
   const classes = await staffClasses(id);
   const today = todayIst();
   const weekStart = addDays(today, -((istWeekday() + 6) % 7)); // Monday
-  const students = u.teachingAssignments.length ? await db().student.count({ where: { OR: u.teachingAssignments.map((t) => classStudentsWhere(t)) } }) : 0;
+  // Students in this teacher's classes or in a roster subject they teach (each student counted once).
+  const students = await db().student.count({ where: assignedStudentsWhere(id) });
   const [markedDays, updates, reviewed, papers] = await Promise.all([
     db().attendanceRecord.groupBy({ by: ["date"], where: { markedById: id, date: { gte: dbDate(weekStart), lte: dbDate(today) } } }),
     db().classUpdate.count({ where: { staffId: id, date: { gte: dbDate(weekStart) } } }),
@@ -119,11 +134,19 @@ staffRouter.get("/:id", async (req, res) => {
   ]);
   const workdays = Math.min(6, ((istWeekday() + 6) % 7) + 1);
   const awaiting = papers.filter((p) => p.status === "AWAITING").length;
+  const roster = await rosterOf(id);
+  const rosterStudents = new Map<string, { id: string; code: string; name: string; grade: string; subjects: string[] }>();
+  for (const l of roster) {
+    const row = rosterStudents.get(l.student.id) ?? { id: l.student.id, code: l.student.code, name: l.student.name, grade: l.student.grade, subjects: [] };
+    row.subjects.push(l.subject);
+    rosterStudents.set(l.student.id, row);
+  }
   res.json({
     staff: {
       id: u.id,
       name: u.name,
       email: u.email,
+      hasLogin: !!u.email,
       mobile: u.mobile,
       mobileMasked: maskMobile(u.mobile),
       subject: u.subject,
@@ -134,6 +157,10 @@ staffRouter.get("/:id", async (req, res) => {
       lastLoginAt: u.lastLoginAt,
     },
     assignment: { selection: toSelections(u.teachingAssignments.map((t) => ({ grade: t.grade, courseId: t.courseId, subject: t.subject }))) },
+    roster: {
+      subjects: [...new Set(roster.map((l) => l.subject))].sort(),
+      students: [...rosterStudents.values()].map((r) => ({ ...r, subjects: r.subjects.sort() })).sort((a, b) => a.name.localeCompare(b.name)),
+    },
     classes,
     studentsVisible: students,
     week: {
@@ -178,70 +205,129 @@ staffRouter.put("/:id/assignment", async (req, res) => {
   res.json({ ok: true, rows: wanted.length });
 });
 
-const timetableBody = z
+/** One timing: the weekdays it is set on (0 = Sunday … 6 = Saturday), a start and end time (IST), and the room. */
+const timingBlock = z
   .object({
-    rows: z
-      .array(
-        z
-          .object({
-            key: z.string().max(120),
-            days: z.array(z.number().int().min(0).max(6)).max(7),
-            startTime: zTime.or(z.literal("")),
-            endTime: zTime.or(z.literal("")),
-            room: z.string().trim().max(30),
-          })
-          .strict(),
-      )
-      .max(60),
+    days: z
+      .array(z.number().int().min(0).max(6))
+      .min(1, { error: "Pick at least one day for each timing." })
+      .max(7),
+    startTime: zTime,
+    endTime: zTime,
+    room: z.string().trim().max(30).default(""),
   })
   .strict();
+const classTimetableBody = z.object({ key: z.string().max(120), blocks: z.array(timingBlock).max(30) }).strict();
 
+/**
+ * Admin: sets one subject's timetable in one go. `blocks` replace the class's current timings; an empty
+ * list takes the class off the timetable. Each day of each timing becomes one slot row.
+ */
 staffRouter.put("/:id/timetable", async (req, res) => {
   const id = idParam(req.params.id, "That staff member");
-  const { rows } = parseBody(timetableBody, req.body);
-  const assignments = await db().teachingAssignment.findMany({ where: { staffId: id } });
-  for (const r of rows) {
-    const t = assignments.find((x) => `${x.grade}.${x.courseId}.${x.subject}` === r.key);
-    if (!t) continue;
-    if (r.startTime && r.endTime && r.endTime <= r.startTime) throw badRequest("A class must end after it starts.");
-    await db().teachingAssignment.update({
-      where: { id: t.id },
-      data: { days: [...new Set(r.days)].sort(), startTime: r.startTime || null, endTime: r.endTime || null, room: r.room || null },
-    });
-  }
-  await audit(req, { area: "STAFF", action: "staff.timetable", summary: "updated a teacher's timetable", entityType: "User", entityId: id, after: rows });
-  res.json({ ok: true });
+  const body = parseBody(classTimetableBody, req.body);
+  const u = await db().user.findFirst({ where: { id, role: "STAFF" }, select: { id: true } });
+  if (!u) throw notFound("That staff member");
+  const row = (
+    await db().teachingAssignment.findMany({ where: { staffId: id }, include: { course: { select: { name: true, category: true, pricing: true } } } })
+  ).find((t) => classKey(t) === body.key);
+  if (!row) throw badRequest("That class isn't in this teacher's courses. Save their courses first.");
+
+  const planned = body.blocks.flatMap((b) => {
+    assertSlotTimes(b);
+    return [...new Set(b.days)].map((day) => ({ day, startTime: b.startTime, endTime: b.endTime, room: b.room || null }));
+  });
+  await assertNoClashes(id, row.id, planned);
+
+  const before = await db().timetableSlot.findMany({ where: { teachingAssignmentId: row.id }, orderBy: [{ day: "asc" }, { startTime: "asc" }] });
+  await db().$transaction([
+    db().timetableSlot.deleteMany({ where: { teachingAssignmentId: row.id } }),
+    db().timetableSlot.createMany({ data: planned.map((p) => ({ teachingAssignmentId: row.id, ...p })) }),
+  ]);
+  const label = rowLabel(row);
+  await audit(req, {
+    area: "STAFF",
+    action: "staff.timetable",
+    summary: planned.length ? `set the timetable for ${label}: ${planned.length} time${planned.length === 1 ? "" : "s"} a week` : `took ${label} off the timetable`,
+    entityType: "User",
+    entityId: id,
+    before: before.map((s) => ({ day: s.day, startTime: s.startTime, endTime: s.endTime, room: s.room })),
+    after: planned,
+  });
+  res.json({ ok: true, times: planned.length });
 });
 
 const createBody = z
-  .object({ name: personNameSchema, email: emailSchema, mobile: mobileSchema, subject: z.string().trim().max(60).default(""), address: addressSchema.default("") })
+  .object({
+    name: personNameSchema,
+    /** Optional: without an email the teacher is added with no login, and a login can be given later. */
+    email: emailSchema.or(z.literal("")).default(""),
+    mobile: mobileSchema,
+    subject: staffSubjectSchema.default(""),
+    address: addressSchema.default(""),
+  })
   .strict();
 
-/** Admin adds a teacher directly: account is created and the temporary password emailed. */
+/**
+ * Admin adds a teacher. With an email, the account is created and the temporary password emailed.
+ * Without one, the teacher is added with no login (status NO_LOGIN) and can be given a login later.
+ */
 staffRouter.post("/", async (req, res) => {
   const body = parseBody(createBody, req.body);
-  if (await db().user.findUnique({ where: { email: body.email } })) throw conflict("An account with this email already exists.", { fields: { email: "Already registered." } });
+  if (body.email && (await db().user.findUnique({ where: { email: body.email } }))) throw conflict("An account with this email already exists.", { fields: { email: "Already registered." } });
   const a = actor(req);
   const user = await db().user.create({
     data: {
-      ...body,
+      name: body.name,
+      mobile: body.mobile,
+      email: body.email || null,
       subject: body.subject || null,
       address: body.address || null,
       role: "STAFF",
-      status: "PENDING_APPROVAL",
+      status: body.email ? "PENDING_APPROVAL" : "NO_LOGIN",
       designation: "Teacher",
       staffCode: await nextStaffCode(),
-      approvedAt: new Date(),
-      approvedById: a.id,
+      approvedAt: body.email ? new Date() : null,
+      approvedById: body.email ? a.id : null,
     },
   });
-  await issueTemporaryPassword(user, req.ctx);
-  await audit(req, { area: "STAFF", action: "staff.create", summary: `added ${user.name} as staff`, entityType: "User", entityId: user.id, toLabel: "Invited" });
+  if (body.email) await issueTemporaryPassword(user, req.ctx);
+  await audit(req, {
+    area: "STAFF",
+    action: "staff.create",
+    summary: body.email ? `added ${user.name} as staff` : `added ${user.name} as staff (no login yet)`,
+    entityType: "User",
+    entityId: user.id,
+    toLabel: body.email ? "Invited" : "No login",
+  });
   res.status(201).json({ id: user.id });
 });
 
+const loginBody = z.object({ email: emailSchema }).strict();
+
+/**
+ * Gives a teacher with no login a sign-in: the email becomes their username, and a temporary
+ * password is emailed to them (the same as approving a new staff account).
+ */
+staffRouter.post("/:id/login", async (req, res) => {
+  const id = idParam(req.params.id, "That staff member");
+  const { email } = parseBody(loginBody, req.body);
+  const u = await db().user.findFirst({ where: { id, role: "STAFF" } });
+  if (!u) throw notFound("That staff member");
+  if (u.email) throw conflict("This teacher already has a login.");
+  if (await db().user.findUnique({ where: { email } })) throw conflict("An account with this email already exists.", { fields: { email: "Already registered." } });
+  const a = actor(req);
+  const updated = await db().user.update({
+    where: { id },
+    data: { email, status: "PENDING_APPROVAL", approvedAt: new Date(), approvedById: a.id },
+  });
+  await issueTemporaryPassword(updated, req.ctx);
+  await audit(req, { area: "STAFF", action: "staff.login_given", summary: `gave ${u.name} a login`, entityType: "User", entityId: id, fromLabel: "No login", toLabel: "Invited" });
+  res.json({ ok: true });
+});
+
 const patchBody = z
-  .object({ name: personNameSchema, mobile: mobileSchema, subject: z.string().trim().max(60), designation: z.string().trim().max(100), address: addressSchema })
+  .object({ name: personNameSchema, mobile: mobileSchema, subject: staffSubjectSchema, designation: z.string().trim().max(100), address: addressSchema })
   .partial()
   .strict();
 
@@ -260,6 +346,7 @@ staffRouter.post("/:id/reset-password", async (req, res) => {
   const id = idParam(req.params.id, "That staff member");
   const u = await db().user.findFirst({ where: { id, role: "STAFF" } });
   if (!u) throw notFound("That staff member");
+  if (!u.email) throw conflict("Give this teacher a login first.");
   if (u.status === "DISABLED" || u.status === "REJECTED") throw conflict("Enable the account first.");
   if (u.status === "INVITED" || u.status === "PENDING_APPROVAL") await issueTemporaryPassword(u, req.ctx, { resent: true });
   else await processPasswordHelp(u.email, req.ctx);
@@ -273,6 +360,7 @@ staffRouter.post("/:id/status", async (req, res) => {
   const u = await db().user.findFirst({ where: { id, role: "STAFF" } });
   if (!u) throw notFound("That staff member");
   if (u.isMainAdmin) throw forbidden();
+  if (!u.email) throw conflict("Give this teacher a login first.");
   if (status === "ACTIVE" && !u.passwordHash) {
     // Never activated: re-invite instead of enabling an account without a password.
     await db().user.update({ where: { id }, data: { status: "PENDING_APPROVAL" } });

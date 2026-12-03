@@ -19,8 +19,8 @@ type Data = {
   pageSize: number;
   rows: { recordId: string; studentId: string; name: string; code: string; grade: string; parentName: string | null; totalDue: number; paid: number; balance: number; status: FeeStatus; manual: boolean; reminders: boolean }[];
 };
-const tone = { PAID: "green", PARTIAL: "sun", UNPAID: "red" } as const;
-const label = { PAID: "Paid", PARTIAL: "Partial", UNPAID: "Unpaid" };
+const tone = { PAID: "green", PARTIAL: "sun", UNPAID: "red", NOT_ALLOCATED: "grey" } as const;
+const label = { PAID: "Paid", PARTIAL: "Partial", UNPAID: "Unpaid", NOT_ALLOCATED: "No fee" };
 
 /** Monthly fee status for every student, with export and links to each fee record. */
 export default async function FeesPage({ searchParams }: { searchParams: SearchParams }) {
@@ -37,9 +37,6 @@ export default async function FeesPage({ searchParams }: { searchParams: SearchP
         actions={
           <>
             <MonthFilter value={f.month} max={monthKey()} />
-            <a href={`/api/export${exp}&format=csv`} className={btn.white}>
-              Export CSV
-            </a>
             <a href={`/api/export${exp}&format=xlsx`} className={btn.dark}>
               Export Excel
             </a>
@@ -57,7 +54,7 @@ export default async function FeesPage({ searchParams }: { searchParams: SearchP
           <SearchBox value={f.q} placeholder="Student, parent or mobile" className="w-full sm:w-[280px]" />
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <FilterSelect name="grade" label="Grade" className="w-[140px]" value={f.grade} options={[{ value: "", label: "All grades" }, ...GRADES.map((g) => ({ value: g, label: gradeLabel(g) }))]} />
-            <ParamSegmented name="status" label="Status" value={f.status} options={[{ value: "", label: "All" }, { value: "UNPAID", label: "Unpaid" }, { value: "PARTIAL", label: "Partial" }, { value: "PAID", label: "Paid" }]} />
+            <ParamSegmented name="status" label="Status" value={f.status} options={[{ value: "", label: "All" }, { value: "UNPAID", label: "Unpaid" }, { value: "PARTIAL", label: "Partial" }, { value: "PAID", label: "Paid" }, { value: "NOT_ALLOCATED", label: "No fee" }]} />
           </div>
         </div>
         {d.rows.length === 0 ? (

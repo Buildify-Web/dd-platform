@@ -29,13 +29,13 @@ const ICON: Record<string, React.ReactNode> = {
 };
 
 /**
- * New announcement (admin) / Send class notice (staff). Text is mandatory; groups narrow the
- * audience (none selected for admin = all parents). Optional filters: course, session type,
- * learning mode. Send now or schedule.
+ * New announcement (admin) / Send class notice (staff). Text is mandatory and at least one audience
+ * group must be picked (nothing is preselected, so nobody is messaged by accident). Optional filters:
+ * course, session type, learning mode. Send now or schedule.
  */
 export function Composer({ groups, portal, sender, courses }: { groups: AudienceGroup[]; portal: "admin" | "staff"; sender: string; courses: { id: string; name: string }[] }) {
   const router = useRouter();
-  const [selected, setSelected] = useState<string[]>(groups[0] ? [groups[0].key] : []);
+  const [selected, setSelected] = useState<string[]>([]);
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
   const [file, setFile] = useState<Uploaded | null>(null);

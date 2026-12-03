@@ -147,17 +147,27 @@ async function main() {
   // Sibling concession override (as on the fee record design).
   await db().enrolment.updateMany({ where: { studentId: byName("Madhuri Ishani").id, courseId: tamil.id }, data: { feeOverride: 600, overrideReason: "sibling concession" } });
 
-  // ── Teaching assignments + timetable (every weekday) ──
+  // ── Teaching assignments + timetable (each class on Monday to Saturday) ──
   const weekdays = [1, 2, 3, 4, 5, 6];
-  await db().teachingAssignment.createMany({
-    data: [
-      { staffId: lakshmi.id, grade: "GRADE_10", courseId: ms.id, subject: "Maths", days: weekdays, startTime: "16:30", endTime: "17:30", room: "Room 1" },
-      { staffId: lakshmi.id, grade: "GRADE_9", courseId: ms.id, subject: "Maths", days: weekdays, startTime: "17:30", endTime: "18:30", room: "Room 2" },
-      { staffId: lakshmi.id, grade: "GRADE_9", courseId: ms.id, subject: "Science", days: weekdays, startTime: "18:30", endTime: "19:30", room: "Room 2" },
-      { staffId: joseph.id, grade: "GRADE_11", courseId: physics.id, subject: "", days: weekdays, startTime: "17:00", endTime: "18:00", room: "Lab" },
-      { staffId: joseph.id, grade: "GRADE_12", courseId: physics.id, subject: "", days: weekdays, startTime: "18:00", endTime: "19:00", room: "Lab" },
-    ],
-  });
+  const timetable = [
+    { staff: lakshmi, grade: "GRADE_10", course: ms, subject: "Maths", startTime: "16:30", endTime: "17:30", room: "Room 1" },
+    { staff: lakshmi, grade: "GRADE_9", course: ms, subject: "Maths", startTime: "17:30", endTime: "18:30", room: "Room 2" },
+    { staff: lakshmi, grade: "GRADE_9", course: ms, subject: "Science", startTime: "18:30", endTime: "19:30", room: "Room 2" },
+    { staff: joseph, grade: "GRADE_11", course: physics, subject: "", startTime: "17:00", endTime: "18:00", room: "Lab" },
+    { staff: joseph, grade: "GRADE_12", course: physics, subject: "", startTime: "18:00", endTime: "19:00", room: "Lab" },
+  ] as const;
+  for (const t of timetable) {
+    const row = await db().teachingAssignment.create({ data: { staffId: t.staff.id, grade: t.grade, courseId: t.course.id, subject: t.subject } });
+    await db().timetableSlot.createMany({ data: weekdays.map((day) => ({ teachingAssignmentId: row.id, day, startTime: t.startTime, endTime: t.endTime, room: t.room })) });
+    // The teacher is named for each student of that grade in the subject, so the teacher sees exactly these students.
+    if (t.subject) {
+      const enrolled = new Set((await db().enrolment.findMany({ where: { courseId: t.course.id, endedAt: null }, select: { studentId: true } })).map((e) => e.studentId));
+      const named = students.filter((s) => s.grade === t.grade && s.status === "ACTIVE" && enrolled.has(s.id));
+      for (const s of named) {
+        await db().studentSubject.upsert({ where: { studentId_subject: { studentId: s.id, subject: t.subject } }, update: { staffId: t.staff.id }, create: { studentId: s.id, subject: t.subject, staffId: t.staff.id } });
+      }
+    }
+  }
 
   // ── Attendance: last 7 days ──
   const today = todayIst();

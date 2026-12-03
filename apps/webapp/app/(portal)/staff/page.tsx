@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ICheck, IMegaphone } from "@/components/portal/icons";
 import { btn, Card, cx, Empty } from "@/components/ui/kit";
 import { api } from "@/lib/api";
+import { plural } from "@/lib/plural";
 import { requireStaff } from "@/lib/portal";
 
 export const metadata: Metadata = { title: "Dashboard" };
@@ -77,17 +78,17 @@ export default async function StaffDashboard() {
       </section>
 
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-        <Card title={d.scheduled ? "Today's classes" : "Your classes"} action={<span className="text-[12.5px] text-muted">{d.totals.classes} classes · {d.totals.students} students</span>} pad={false}>
+        <Card title={d.scheduled ? "Today's classes" : "Your classes"} action={<span className="text-[12.5px] text-muted">{plural(d.totals.classes, "class", "classes")} · {plural(d.totals.students, "student")}</span>} pad={false}>
           {d.classes.length === 0 ? (
             <Empty title="No classes yet">Your classes appear here once admin assigns grades and courses to you.</Empty>
           ) : (
             <ul className="divide-y divide-line border-t border-line">
               {d.classes.map((c) => (
                 <li key={c.key} className={cx("flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 sm:px-5", c.past && "opacity-70")}>
-                  <span className="w-12 text-[15px] font-semibold tabular-nums">{c.time ?? "—"}</span>
+                  <span className={cx("w-[124px] shrink-0 text-[14px] tabular-nums", c.time ? "font-semibold" : "text-[12.5px] text-muted")}>{c.time ?? "No time set"}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[14.5px]">{c.label}</span>
-                    <span className="block text-[12px] text-muted">{c.students} students</span>
+                    <span className="block text-[12px] text-muted">{plural(c.students, "student")}</span>
                   </span>
                   <span className="flex gap-2">
                     <Chip done={c.attendanceDone} label="Attendance" href={`/staff/attendance?class=${encodeURIComponent(c.key)}`} />

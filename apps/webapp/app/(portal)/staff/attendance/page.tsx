@@ -5,7 +5,7 @@ import { ClassTabs } from "@/components/teaching/ClassTabs";
 import { ParamSegmented } from "@/components/ui/client";
 import { Card, Empty } from "@/components/ui/kit";
 import { api, param, qs, type SearchParams } from "@/lib/api";
-import { getMeta, pickClass, requireStaff } from "@/lib/portal";
+import { attendanceClasses, getMeta, pickClass, requireStaff } from "@/lib/portal";
 
 export const metadata: Metadata = { title: "Mark attendance" };
 
@@ -16,7 +16,8 @@ export default async function StaffAttendancePage({ searchParams }: { searchPara
   await requireStaff("/staff/attendance");
   const sp = await searchParams;
   const meta = await getMeta("staff");
-  const cls = pickClass(meta.classes, param(sp.class));
+  const classes = attendanceClasses(meta);
+  const cls = pickClass(classes, param(sp.class));
   if (!cls)
     return (
       <Card>
@@ -30,7 +31,7 @@ export default async function StaffAttendancePage({ searchParams }: { searchPara
         Mark attendance <span className="text-[12.5px] text-muted">Main menu · {today()}</span>
       </h1>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <ClassTabs classes={meta.classes} active={cls.key} href={(k) => `/staff/attendance?class=${encodeURIComponent(k)}`} />
+        <ClassTabs classes={classes} active={cls.key} href={(k) => `/staff/attendance?class=${encodeURIComponent(k)}`} />
         {sheet.sessions.length > 1 && <ParamSegmented name="session" label="Session" value={sheet.session} options={sheet.sessions.map((s) => ({ value: s, label: sessionLabel(s) }))} />}
       </div>
       <AttendanceSheet key={`${cls.key}${sheet.session}`} sheet={sheet} variant="staff" />

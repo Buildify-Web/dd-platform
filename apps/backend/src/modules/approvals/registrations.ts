@@ -10,7 +10,8 @@ import { actor } from "../../middleware/auth";
 import { audit } from "../../services/audit";
 import { sendEmail } from "../../services/email";
 import { noticeEmail } from "../../services/email/templates";
-import { ensureRecord, monthlyTotalFor } from "../../services/fees";
+import { ensureRecord, monthlyTotalFor, syncEnrolmentUnits } from "../../services/fees";
+import { checkSubjectPicks } from "../courses/subject-picks";
 import { monthKey } from "@dd/shared/domain";
 import { issueTemporaryPassword } from "../auth/service";
 import { staffRegistrationData, studentRegistrationData, type StaffRegistrationData, type StudentRegistrationData } from "./schemas";
@@ -99,13 +100,22 @@ export async function validateStudentCourses(d: StudentRegistrationData) {
     const c = courses.find((x) => x.id === id);
     if (!c) throw badRequest("One of the courses no longer exists.", { courseIds: "Choose the courses again." });
     if (!c.grades.includes(d.grade)) throw badRequest(`${c.name} isn't offered for ${gradeLabel(d.grade)}.`, { courseIds: `${c.name} isn't offered for this grade.` });
+    if (c.learningMode !== d.learningMode)
+      throw badRequest(`${c.name} isn't offered as ${c.learningMode === "ONE_ON_ONE" ? "one-on-one" : "group"} classes.`, { courseIds: "Choose the courses again for this session type." });
+    if (d.board && c.boards.length && !c.boards.includes(d.board))
+      throw badRequest(`${c.name} isn't offered for this board.`, { courseIds: "Choose the courses again for this board." });
   }
   // Grades 9–10: the mandatory course is always included.
   const n = gradeNumber(d.grade);
   if (n === 9 || n === 10) {
-    const mandatory = await db().course.findMany({ where: { isMandatory: true, archivedAt: null, grades: { has: d.grade } }, select: { id: true } });
-    for (const m of mandatory) if (!d.courseIds.includes(m.id)) d.courseIds.push(m.id);
+    const mandatory = await db().course.findMany({ where: { isMandatory: true, archivedAt: null, grades: { has: d.grade } } });
+    for (const m of mandatory) {
+      if (!d.courseIds.includes(m.id)) d.courseIds.push(m.id);
+      courses.push(m);
+    }
   }
+  // Subjects picked per course (website and admin). Apps that send no picks keep the old flow: subjects are added later.
+  if (d.subjectsByCourse !== undefined) d.subjectsByCourse = checkSubjectPicks(d.grade, d.courseIds, d.subjectsByCourse, courses);
   return d;
 }
 
@@ -128,6 +138,8 @@ export async function approveRegistration(req: Request, id: string, edits: Recor
       for (const i of parsed.error.issues) fields[String(i.path[0] ?? "_")] ??= i.message;
       throw badRequest(Object.values(fields)[0] ?? "Fix the highlighted fields.", fields);
     }
+    // Older app registrations have no board. The admin must choose one before the student is made active.
+    if (!parsed.data.board) throw badRequest("Choose the board before approving.", { board: "Choose the board." });
     const d = await validateStudentCourses(parsed.data);
     const sessionType = effectiveSessionType(d.learningMode, d.sessionType);
     const student = await db().$transaction(async (tx) => {
@@ -144,6 +156,7 @@ export async function approveRegistration(req: Request, id: string, edits: Recor
           mobile: d.mobile,
           email: d.email,
           address: d.address,
+          board: d.board ?? null,
           learningMode: d.learningMode,
           sessionType,
           photoFileId: photoFileId ?? r.photoFileId,
@@ -155,6 +168,10 @@ export async function approveRegistration(req: Request, id: string, edits: Recor
           enrolments: { create: d.courseIds.map((courseId) => ({ courseId })) },
         },
       });
+      // The subjects the parent chose become the student's subjects; per-subject units follow them.
+      const names = Object.values(d.subjectsByCourse ?? {}).flat();
+      if (names.length) await tx.studentSubject.createMany({ data: names.map((subject) => ({ studentId: s.id, subject })), skipDuplicates: true });
+      await syncEnrolmentUnits(s.id, tx);
       await tx.registration.update({
         where: { id },
         data: { status: "APPROVED", reviewedAt: new Date(), reviewedById: a.id, data: { ...d, sessionType }, decisionNote: null },

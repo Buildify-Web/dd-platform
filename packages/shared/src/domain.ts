@@ -32,6 +32,12 @@ export const gradeNumber = (g: Grade): number => (g === "PRE_KG" ? -2 : g === "L
 export const gradeLabel = (g: Grade): string =>
   g === "PRE_KG" ? "Pre-KG" : g === "LKG" ? "LKG" : g === "UKG" ? "UKG" : `Grade ${g.slice(6)}`;
 
+/** "16:30" → "4:30 PM". Times are stored as 24-hour HH:MM (IST). */
+export const clockLabel = (hhmm: string): string => {
+  const [h = 0, m = 0] = hhmm.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+};
+
 /** "Gr 9", "UKG": compact labels for charts and chips. */
 export const gradeShort = (g: Grade): string => (g.startsWith("GRADE_") ? `Gr ${g.slice(6)}` : gradeLabel(g));
 
@@ -99,8 +105,65 @@ export const SESSION_TYPES = ["OFFLINE", "ONLINE"] as const;
 export type SessionType = (typeof SESSION_TYPES)[number];
 export const LEARNING_MODES = ["GROUP", "ONE_ON_ONE"] as const;
 export type LearningMode = (typeof LEARNING_MODES)[number];
+// ───────────────────────────── Boards and pricing ─────────────────────────────
+
+export const BOARDS = ["CBSE", "STATE_BOARD", "NIOS", "IGCSE", "IB"] as const;
+export type Board = (typeof BOARDS)[number];
+export const boardLabel: Record<Board, string> = { CBSE: "CBSE", STATE_BOARD: "State board", NIOS: "NIOS", IGCSE: "IGCSE", IB: "IB" };
+export const isBoard = (v: unknown): v is Board => typeof v === "string" && (BOARDS as readonly string[]).includes(v);
+/** A course with no boards is offered for any board. */
+export const boardsLabel = (boards: readonly Board[]) => (boards.length ? boards.map((b) => boardLabel[b]).join(" & ") : "Any board");
+
+/**
+ * Olympiad and Spell Bee are taken as separate subjects. They bill the olympiad course (flat), not
+ * a per-subject course, so they don't count towards the subjects a student is billed for.
+ */
+export const isOlympiadSubject = (subject: string) => /olympiad|spell bee/i.test(subject);
+
+/** FLAT = one monthly fee. PER_SUBJECT = monthly fee × subjects taken. */
+export const COURSE_PRICINGS = ["FLAT", "PER_SUBJECT", "PER_HOUR"] as const;
+export type CoursePricing = (typeof COURSE_PRICINGS)[number];
+export const pricingLabel: Record<CoursePricing, string> = { FLAT: "One monthly fee", PER_SUBJECT: "Fee for each subject", PER_HOUR: "Fee per hour" };
+/** Fees that depend on how much a student takes (subjects, or hours): the charge is rate × units. */
+export const isUnitPriced = (p: CoursePricing) => p !== "FLAT";
+
 export const sessionTypeLabel = (s: SessionType) => (s === "ONLINE" ? "Online" : "Offline");
 export const learningModeLabel = (m: LearningMode) => (m === "ONE_ON_ONE" ? "One-on-one" : "Group");
+
+// ───────────────────────── Subject choice on courses ─────────────────────────
+
+/** A flat "Any 4 subjects" course covers at most this many subjects. */
+export const FLAT_SUBJECT_LIMIT = 4;
+
+/** Subject picks by course id: the subjects a student takes in each course. */
+export type SubjectPicks = Record<string, string[]>;
+
+/**
+ * A course the student picks subjects from: it has a subject list for the grade and isn't hourly.
+ * Courses without one (Olympiad, 1-to-1) are taken as a whole.
+ */
+export const hasSubjectChoice = (c: { pricing: CoursePricing; subjects: readonly string[] }) => c.pricing !== "PER_HOUR" && c.subjects.length > 0;
+
+/** Every course in the selection: the plain course ids plus the courses that have subject picks. */
+export const selectedCourseIds = (plainIds: readonly string[], picks: SubjectPicks) =>
+  [...new Set([...plainIds, ...Object.keys(picks).filter((id) => (picks[id] ?? []).length > 0)])];
+
+/**
+ * Monthly fee for a selection. A per-subject course charges its fee for each subject picked; a flat
+ * course charges once; hourly courses are charged per hour, so they are left out.
+ */
+export function monthlyFor(
+  courses: readonly { id: string; pricing: CoursePricing; monthlyFee: number }[],
+  selectedIds: readonly string[],
+  picks: SubjectPicks,
+): number {
+  return courses.reduce((total, c) => {
+    if (!selectedIds.includes(c.id) || c.pricing === "PER_HOUR") return total;
+    // Billing counts at least one subject for a per-subject course (see billableUnits in the backend).
+    const units = c.pricing === "PER_SUBJECT" ? Math.max(1, (picks[c.id] ?? []).length) : 1;
+    return total + c.monthlyFee * units;
+  }, 0);
+}
 /** One-on-one forces Online and locks it. */
 export const effectiveSessionType = (mode: LearningMode, type: SessionType): SessionType => (mode === "ONE_ON_ONE" ? "ONLINE" : type);
 
@@ -108,10 +171,138 @@ export const ATTENDANCE_STATUSES = ["PRESENT", "ABSENT", "LEAVE", "NA"] as const
 export type AttendanceStatus = (typeof ATTENDANCE_STATUSES)[number];
 export const attendanceStatusLabel: Record<AttendanceStatus, string> = { PRESENT: "Present", ABSENT: "Absent", LEAVE: "Leave", NA: "NA" };
 
-export const FEE_STATUSES = ["PAID", "PARTIAL", "UNPAID"] as const;
+/** NOT_ALLOCATED: the student has no fee lines this month (for example a one-to-one course with no hours yet). */
+export const FEE_STATUSES = ["PAID", "PARTIAL", "UNPAID", "NOT_ALLOCATED"] as const;
 export type FeeStatus = (typeof FEE_STATUSES)[number];
-export const feeStatusLabel: Record<FeeStatus, string> = { PAID: "Paid completely", PARTIAL: "Paid partially", UNPAID: "Unpaid" };
-export const feeStatusShort: Record<FeeStatus, string> = { PAID: "Paid", PARTIAL: "Partial", UNPAID: "Unpaid" };
+export const feeStatusLabel: Record<FeeStatus, string> = { PAID: "Paid completely", PARTIAL: "Paid partially", UNPAID: "Unpaid", NOT_ALLOCATED: "No fee allocated" };
+export const feeStatusShort: Record<FeeStatus, string> = { PAID: "Paid", PARTIAL: "Partial", UNPAID: "Unpaid", NOT_ALLOCATED: "No fee" };
+
+// ───────────────────────────── Subjects per grade (the only subjects in the app) ─────────────────────────────
+
+/**
+ * The subjects Dynamic Donalds offers in each grade. This list is the only source of subject names:
+ * courses, student subjects, teaching assignments and every subject picker read it. Anything else is
+ * refused by the backend and not shown.
+ */
+export const GRADE_SUBJECTS_OFFERED: Partial<Record<Grade, readonly string[]>> = {
+  LKG: ["English", "Tamil", "Maths", "Olympiad & Spell Bee"],
+  UKG: ["English", "Tamil", "Hindi", "EVS", "Maths", "Olympiad & Spell Bee"],
+  GRADE_1: ["English", "Tamil", "Hindi", "EVS", "Computer Science", "Maths", "Olympiad & Spell Bee"],
+  GRADE_2: ["English", "Tamil", "Hindi", "EVS", "Computer Science", "Maths", "Olympiad & Spell Bee"],
+  GRADE_3: ["Maths", "Maths Olympiad", "Science Olympiad", "Spell Bee"],
+  GRADE_4: ["English", "Tamil", "Hindi", "Maths", "Science", "Social Science", "Computer Science", "Maths Olympiad", "Science Olympiad", "Spell Bee"],
+  GRADE_5: ["English", "Tamil", "Hindi", "Maths", "Science", "Social Science", "Computer Science", "Maths Olympiad", "Science Olympiad", "Spell Bee"],
+  GRADE_6: ["English", "Tamil", "Hindi", "Maths", "Science", "Social Science", "Computer Science", "Maths Olympiad", "Science Olympiad", "Spell Bee"],
+  GRADE_7: ["English", "Tamil", "Hindi", "Maths", "Science", "Social Science", "Computer Science", "Maths Olympiad", "Science Olympiad", "Spell Bee"],
+  GRADE_8: ["English", "Tamil", "Hindi", "Maths", "Science", "Social Science", "Computer Science", "Physics", "Chemistry"],
+  GRADE_9: ["Maths", "Science", "Physics", "Chemistry", "Biology"],
+  GRADE_10: ["English", "Tamil", "Maths", "Science", "Social Science"],
+  GRADE_11: ["Physics", "Chemistry", "Maths"],
+  GRADE_12: ["Physics", "Chemistry", "Maths"],
+};
+
+/** The Olympiad & Spell Bee subjects. They belong to the Olympiad course, which is billed as a whole. */
+export const OLYMPIAD_SUBJECTS = ["Olympiad & Spell Bee", "Maths Olympiad", "Science Olympiad", "Spell Bee"] as const;
+
+/** The subjects a grade offers, in the list's order. */
+export const subjectsOfGrade = (g: Grade): string[] => [...(GRADE_SUBJECTS_OFFERED[g] ?? [])];
+/** The tuition subjects a grade offers (its list without the Olympiad subjects). */
+export const tuitionSubjectsOfGrade = (g: Grade): string[] => subjectsOfGrade(g).filter((s) => !(OLYMPIAD_SUBJECTS as readonly string[]).includes(s));
+/** The Olympiad subjects a grade offers. */
+export const olympiadSubjectsOfGrade = (g: Grade): string[] => subjectsOfGrade(g).filter((s) => (OLYMPIAD_SUBJECTS as readonly string[]).includes(s));
+/** True when a grade offers this subject. */
+export const isOfferedSubject = (g: Grade, subject: string): boolean => subjectsOfGrade(g).includes(subject);
+/** Every subject in the list, across all grades, in first-seen order. */
+export const ALL_SUBJECTS: string[] = [...new Set(Object.values(GRADE_SUBJECTS_OFFERED).flatMap((l) => [...(l ?? [])]))];
+
+// ───────────────────────── Teaching classes: one per grade and subject ─────────────────────────
+
+/** The part of a course the class rules read: its grades and the subject list for each grade. */
+export type TeachingCourse = { id: string; grades: readonly string[]; gradeSubjects: Partial<Record<string, readonly string[]>> };
+
+/**
+ * The course a grade's subject is taught under. Courses for one grade can share a subject (CBSE and
+ * State board both teach Grade 10 English), but it is one class: it is kept under the lowest course
+ * id. The backend and every screen use this rule, so they always agree on a class's key.
+ */
+export function teachingCourseIdFor(courses: readonly TeachingCourse[], grade: string, subject: string): string | null {
+  let best: string | null = null;
+  for (const c of courses) {
+    if (c.grades.includes(grade) && (c.gradeSubjects[grade] ?? []).includes(subject) && (best === null || c.id < best)) best = c.id;
+  }
+  return best;
+}
+
+/**
+ * The courses as teaching sees them: each subject of a grade appears under one course only, so a
+ * subject shows once per grade. A course with no subject list for a grade (Olympiad, one-to-one)
+ * keeps that grade as a whole. A course left with no grades is dropped. Fees and enrolment use the
+ * full course list instead, because CBSE and State board students pay different fees.
+ */
+export function teachingView<T extends TeachingCourse>(courses: readonly T[]): T[] {
+  const out: T[] = [];
+  for (const c of courses) {
+    const grades: string[] = [];
+    const gradeSubjects: Record<string, string[]> = {};
+    for (const g of c.grades) {
+      const list = c.gradeSubjects[g] ?? [];
+      if (!list.length) {
+        grades.push(g);
+        continue;
+      }
+      const owned = list.filter((s) => teachingCourseIdFor(courses, g, s) === c.id);
+      if (owned.length) {
+        grades.push(g);
+        gradeSubjects[g] = owned;
+      }
+    }
+    if (grades.length) out.push({ ...c, grades, gradeSubjects });
+  }
+  return out;
+}
+
+/** The name of a course with no subject list, as a class shows it: "Olympiad & Spell Bee", "One-to-one (hourly)" or its name. */
+export function courseClassName(c: { name: string; category: string; pricing: CoursePricing }): string {
+  if (c.category === "OLYMPIAD") return "Olympiad & Spell Bee";
+  if (c.pricing === "PER_HOUR") return "One-to-one (hourly)";
+  return c.name;
+}
+
+/**
+ * A course in one grade, in plain words for fees and enrolment: "Grade 10 · CBSE · Full-time",
+ * "Grade 9 · One-to-one · Hourly". Full-time is a monthly course (one fee, or a fee for each subject);
+ * Hourly is one-to-one, billed per hour and per subject. The subjects a student takes are listed beside it.
+ */
+type CourseKindInput = { name: string; category: string; pricing: CoursePricing; boards: readonly Board[] };
+
+/** The part of a course title after the grade: "One-to-one · Hourly" or "CBSE · Full-time". */
+function courseKind(c: CourseKindInput): string {
+  if (c.pricing === "PER_HOUR") return "One-to-one · Hourly";
+  const what =
+    c.category === "OLYMPIAD" ? "Olympiad & Spell Bee" : c.pricing === "FLAT" && c.category === "TUITION" ? "Regular tuition" : c.pricing === "PER_SUBJECT" ? boardsLabel(c.boards) : c.name;
+  return `${what} · Full-time`;
+}
+
+export function courseTitle(c: CourseKindInput, grade: Grade): string {
+  return `${gradeLabel(grade)} · ${courseKind(c)}`;
+}
+
+/** The grades a course covers, as a range: "LKG – Grade 10", or one grade on its own. */
+export function gradeSpanLabel(grades: readonly Grade[]): string {
+  const ordered = GRADES.filter((g) => grades.includes(g));
+  if (!ordered.length) return "";
+  const first = gradeLabel(ordered[0]!);
+  const last = gradeLabel(ordered[ordered.length - 1]!);
+  return first === last ? first : `${first} – ${last}`;
+}
+
+/** A course when no grade is picked: "LKG – Grade 10 · One-to-one · Hourly". */
+export function courseSpanTitle(c: CourseKindInput & { grades: readonly Grade[] }): string {
+  return `${gradeSpanLabel(c.grades)} · ${courseKind(c)}`;
+}
+
+/** A teacher's subject: blank, or one from the list. */
+export const staffSubjectSchema = z.string().trim().max(60).refine((v) => v === "" || ALL_SUBJECTS.includes(v), { error: "Choose a subject from the list." });
 
 export const PAYMENT_METHODS = ["CASH", "GPAY", "BANK_TRANSFER"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
@@ -181,12 +372,15 @@ export const personNameSchema = z
   .max(NAME_MAX, { error: `Use at most ${NAME_MAX} characters.` })
   .regex(/^[\p{L}. ]+$/u, { error: "Letters, . and spaces only." });
 
-/** Mobile: exactly 10 digits. */
+/**
+ * Mobile: exactly 10 digits. Overseas numbers from the roster keep "+" and the country code
+ * (8–15 digits after the "+"), so they can be stored as given.
+ */
+export const isValidMobile = (v: string) => /^\d{10}$/.test(v) || /^\+\d{8,15}$/.test(v);
 export const mobileSchema = z
   .string({ error: "Enter a mobile number." })
   .trim()
-  .regex(/^\d+$/, { error: "Digits only." })
-  .refine((v) => v.length === 10, { error: "Must be 10 digits." });
+  .refine(isValidMobile, { error: "Must be 10 digits." });
 
 export const addressSchema = z.string().trim().max(ADDRESS_MAX, { error: `Max ${ADDRESS_MAX} characters.` });
 export const courseNameSchema = z.string().trim().min(1, { error: "Enter a name." }).max(NAME_MAX, { error: `Max ${NAME_MAX} characters.` });
@@ -197,9 +391,10 @@ export const rupeesSchema = z.coerce.number({ error: "Enter an amount." }).int({
 export function mobileIssue(v: string): string | null {
   const d = v.trim();
   if (!d) return "Enter a mobile number.";
+  if (isValidMobile(d)) return null;
+  if (d.startsWith("+")) return "Overseas numbers: + and 8 to 15 digits.";
   if (!/^\d+$/.test(d)) return "Digits only.";
-  if (d.length !== 10) return `Must be 10 digits — ${d.length} entered.`;
-  return null;
+  return `Must be 10 digits — ${d.length} entered.`;
 }
 
 // ───────────────────────────── Student registration (form) ─────────────────────────────

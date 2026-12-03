@@ -3,6 +3,7 @@ import { Composer, type AudienceGroup } from "@/components/comms/Composer";
 import { PageHeader } from "@/components/ui/kit";
 import { api } from "@/lib/api";
 import { getMeta, requireAdmin } from "@/lib/portal";
+import { courseOptionLabel } from "@/lib/subjects";
 
 export const metadata: Metadata = { title: "New announcement" };
 
@@ -13,7 +14,7 @@ export default async function NewAnnouncementPage() {
   return (
     <>
       <PageHeader title="New announcement" crumb="Announcements / New" />
-      <Composer groups={groups} portal="admin" sender={meta.settings.instituteName} courses={meta.courses.map((c) => ({ id: c.id, name: c.name }))} />
+      <Composer groups={groups} portal="admin" sender={meta.settings.instituteName} courses={meta.courses.map((c) => ({ id: c.id, name: courseOptionLabel(c) }))} />
     </>
   );
 }

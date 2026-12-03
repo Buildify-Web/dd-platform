@@ -10,12 +10,13 @@ import { badRequest, conflict, notFound } from "../../lib/errors";
 import { hashPassword, verifyPassword } from "../../lib/crypto";
 import { parseFormat, sendTable } from "../../lib/export";
 import { actor, adminOnly, portalUser } from "../../middleware/auth";
+import { emailOf } from "../auth/service";
 import { parseBody, parseQuery, zDate, zId } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { sendEmail } from "../../services/email";
 import { passwordChangedEmail } from "../../services/email/templates";
 import { saveSettings, settingsSchema, getSettings } from "../../services/settings";
-import { staffClasses } from "../../services/scope";
+import { teacherClasses, teacherStudentCount } from "../../services/scope";
 import { revokeAllSessions } from "../auth/sessions";
 import { leaveDays } from "../approvals/enrolment";
 
@@ -160,15 +161,15 @@ profileRouter.get("/", async (req, res) => {
       { label: "signed in today", value: signIn ? istTime(signIn.createdAt) : "—" },
     ];
   } else {
-    const classes = await staffClasses(a.id);
+    const classes = await teacherClasses(a.id);
     const leave = await db().leaveRequest.findMany({ where: { staffId: a.id, status: "APPROVED" }, select: { fromDate: true, toDate: true } });
     stats = [
       { label: "Classes", value: String(classes.length) },
-      { label: "Students", value: String(classes.reduce((t, c) => t + c.studentCount, 0)) },
+      { label: "Students", value: String(await teacherStudentCount(a.id)) },
       { label: "Leave Days", value: String(leave.reduce((t, l) => t + leaveDays(l.fromDate, l.toDate), 0)) },
     ];
   }
-  const classes = a.isAdmin ? [] : await staffClasses(a.id);
+  const classes = a.isAdmin ? [] : await teacherClasses(a.id);
   const grades = [...new Set(classes.map((c) => c.grade))];
   res.json({
     profile: {
@@ -234,7 +235,7 @@ profileRouter.post("/password", async (req, res) => {
     db().user.update({ where: { id: a.id }, data: { passwordHash: hash, passwordChangedAt: new Date() } }),
   ]);
   await revokeAllSessions(a.id, "PASSWORD_CHANGED", req.auth!.session.id);
-  void sendEmail(passwordChangedEmail({ to: u.email, name: u.name, at: new Date(), activated: false, signInUrl: `${env().PORTAL_URL}/login/${a.isAdmin ? "admin" : "staff"}` }));
+  void sendEmail(passwordChangedEmail({ to: emailOf(u), name: u.name, at: new Date(), activated: false, signInUrl: `${env().PORTAL_URL}/login/${a.isAdmin ? "admin" : "staff"}` }));
   await audit(req, { area: "ACCOUNT", action: "profile.password", summary: "changed their password", entityType: "User", entityId: a.id });
   res.json({ ok: true });
 });

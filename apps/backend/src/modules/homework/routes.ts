@@ -10,7 +10,7 @@ import { actor, portalUser } from "../../middleware/auth";
 import { idParam, parseBody, parseQuery, zDate, zId, zPage } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { notifyParents } from "../../services/notify";
-import { assertClassAccess, assertStudentAccess, classLabel, classStudentIds, classStudentsWhere } from "../../services/scope";
+import { assertClassAccess, assertStudentAccess, classLabel, classStudentIds, classStudentsWhere, staffClasses, teacherOf } from "../../services/scope";
 import { zClass, zGrade, zOptionalId } from "../common";
 
 /**
@@ -39,7 +39,7 @@ homeworkRouter.get("/", async (req, res) => {
   const a = actor(req);
   const c = parseQuery(zClass, req.query);
   await assertClassAccess(a, c);
-  const total = await db().student.count({ where: classStudentsWhere(c) });
+  const total = await db().student.count({ where: classStudentsWhere(c, teacherOf(a)) });
   const hw = await db().homework.findMany({
     where: { grade: c.grade, courseId: c.courseId, ...(c.subject ? { subject: c.subject } : {}), dueOn: { gte: dbDate(addDays(todayIst(), -30)) } },
     orderBy: [{ dueOn: "asc" }],
@@ -67,7 +67,7 @@ homeworkRouter.get("/:id", async (req, res) => {
   const h = await db().homework.findUnique({ where: { id: idParam(req.params.id, "That homework") }, include: { course: true } });
   if (!h) throw notFound("That homework");
   await assertClassAccess(a, h);
-  const students = await db().student.findMany({ where: classStudentsWhere(h), orderBy: [{ rollNo: "asc" }, { name: "asc" }], select: { id: true, name: true } });
+  const students = await db().student.findMany({ where: classStudentsWhere(h, teacherOf(a)), orderBy: [{ rollNo: "asc" }, { name: "asc" }], select: { id: true, name: true } });
   const subs = await db().homeworkSubmission.findMany({ where: { homeworkId: h.id } });
   const byStudent = new Map(subs.map((s) => [s.studentId, s]));
   res.json({
@@ -99,7 +99,7 @@ homeworkRouter.post("/", async (req, res) => {
     data: { grade: body.grade, courseId: body.courseId, subject: body.subject, title: body.title, details: body.details || null, givenOn: dbDate(todayIst()), dueOn: dbDate(body.dueOn), createdById: a.id },
     include: { course: true },
   });
-  await notifyParents(await classStudentIds(body), {
+  await notifyParents(await classStudentIds(body, teacherOf(a)), {
     category: "HOMEWORK",
     title: `Homework · ${h.subject || h.course.name}`,
     body: `${h.title}${h.details ? ` — ${h.details}` : ""}. Due ${body.dueOn}.`,
@@ -152,13 +152,13 @@ async function homeworkReport(a: ReturnType<typeof actor>, q: z.infer<typeof rep
   if (q.grade) where.grade = q.grade;
   if (q.courseId) where.courseId = q.courseId;
   if (!a.isAdmin) {
-    const mine = await db().teachingAssignment.findMany({ where: { staffId: a.id }, select: { grade: true, courseId: true } });
+    const mine = (await staffClasses(a.id)).map((m) => ({ grade: m.grade, courseId: m.courseId }));
     where.OR = mine.length ? mine.map((m) => ({ grade: m.grade, courseId: m.courseId })) : [{ id: "00000000-0000-0000-0000-000000000000" }];
   }
   const hw = await db().homework.findMany({ where, include: { course: true, submissions: { select: { studentId: true, status: true } }, createdBy: { select: { name: true } } }, orderBy: { dueOn: "desc" }, take: 500 });
   const rows = [];
   for (const h of hw) {
-    const total = await db().student.count({ where: classStudentsWhere(h) });
+    const total = await db().student.count({ where: classStudentsWhere(h, teacherOf(a)) });
     rows.push({
       id: h.id,
       title: h.title,
@@ -254,7 +254,7 @@ classUpdatesRouter.post("/", async (req, res) => {
     data: { staffId: a.id, authorName: a.name, grade: body.grade, courseId: body.courseId, subject: body.subject, studentId: body.studentId ?? null, text: body.text, homework: body.homework || null, date: dbDate(todayIst()) },
     include: { course: true },
   });
-  const targets = body.studentId ? [body.studentId] : await classStudentIds(body);
+  const targets = body.studentId ? [body.studentId] : await classStudentIds(body, teacherOf(a));
   const sent = await notifyParents(targets, {
     category: "CLASSES",
     title: `Class update · ${u.subject || u.course.name}`,

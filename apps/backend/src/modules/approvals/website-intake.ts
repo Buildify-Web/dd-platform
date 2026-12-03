@@ -1,4 +1,4 @@
-import { gradeLabel } from "@dd/shared/domain";
+import { gradeLabel, LEARNING_MODES } from "@dd/shared/domain";
 import express, { Router } from "express";
 import * as z from "zod";
 import { nextRegistrationCode } from "../../lib/codes";
@@ -27,15 +27,26 @@ websiteIntakeRouter.use((req, _res, next) => {
 const uploadLimit = new RateLimiter(30, 60 * 60_000);
 const submitLimit = new RateLimiter(10, 60 * 60_000);
 
-/** Courses a parent can pick for a grade: published, not archived, offered for that grade. */
+/**
+ * Courses a parent can pick for a grade, board and session type: published, not archived, offered
+ * for that grade, for that learning mode, and for that board (a course with no board is offered for
+ * any). `subjects` is the subject list for this grade.
+ */
 websiteIntakeRouter.get("/courses", async (req, res) => {
-  const { grade } = parseQuery(z.object({ grade: zGrade }), req.query);
-  const courses = await db().course.findMany({
-    where: { archivedAt: null, published: true, grades: { has: grade } },
+  const q = parseQuery(z.object({ grade: zGrade, board: z.enum(["CBSE", "STATE_BOARD"]), learningMode: z.enum(LEARNING_MODES) }), req.query);
+  const rows = await db().course.findMany({
+    where: {
+      archivedAt: null,
+      published: true,
+      grades: { has: q.grade },
+      learningMode: q.learningMode,
+      OR: [{ boards: { isEmpty: true } }, { boards: { has: q.board } }],
+    },
     orderBy: [{ isMandatory: "desc" }, { name: "asc" }],
-    select: { id: true, name: true, monthlyFee: true, isMandatory: true, subjects: true },
+    select: { id: true, name: true, monthlyFee: true, isMandatory: true, pricing: true, gradeSubjects: true },
   });
-  res.json({ grade: gradeLabel(grade), courses });
+  const courses = rows.map(({ gradeSubjects, ...c }) => ({ ...c, subjects: ((gradeSubjects as Record<string, string[]>)[q.grade] ?? []) }));
+  res.json({ grade: gradeLabel(q.grade), courses });
 });
 
 /** Stores the school ID card. It is attached to a registration only when the form is submitted. */

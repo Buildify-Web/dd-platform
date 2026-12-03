@@ -11,7 +11,7 @@ import { idParam, parseBody, parseQuery, zDate, zId } from "../../middleware/val
 import { audit } from "../../services/audit";
 import { removeFile } from "../../services/files";
 import { notifyParents, notifyUsers } from "../../services/notify";
-import { classLabel, classStudentsWhere, staffClasses } from "../../services/scope";
+import { classLabel, classStudentsWhere, teacherClasses, teacherOf } from "../../services/scope";
 import { zOptionalId } from "../common";
 
 /**
@@ -32,7 +32,7 @@ type Filters = z.infer<typeof filtersSchema>;
 const audienceKey = z.string().regex(/^(ALL_PARENTS|DUES|COMPETITION|ALL_STAFF|GRADE:[A-Z0-9_]+|CLASS:[A-Z0-9_]+:[0-9a-f-]{36}:[^:]{0,60})$/);
 
 /** Resolves audience keys to active student ids (their parents) and staff user ids. */
-async function resolveAudience(keys: string[], filters: Filters) {
+async function resolveAudience(keys: string[], filters: Filters, teacherId?: string) {
   const studentOr: Prisma.StudentWhereInput[] = [];
   let staff = false;
   for (const k of keys) {
@@ -44,8 +44,9 @@ async function resolveAudience(keys: string[], filters: Filters) {
       const g = k.slice(6);
       if (isGrade(g)) studentOr.push({ grade: g });
     } else if (k.startsWith("CLASS:")) {
-      const [, g, courseId] = k.split(":");
-      if (isGrade(g) && courseId) studentOr.push(classStudentsWhere({ grade: g, courseId }));
+      // A class notice goes to the parents of the students the sending teacher is named for in that subject.
+      const [, g, courseId, subject = ""] = k.split(":");
+      if (isGrade(g) && courseId) studentOr.push(classStudentsWhere({ grade: g, courseId, subject }, teacherId));
     }
   }
   const and: Prisma.StudentWhereInput[] = [{ status: "ACTIVE" }];
@@ -81,14 +82,14 @@ async function audienceLabel(keys: string[]) {
 /** Staff may only address their own classes. */
 async function assertAudienceAllowed(a: Actor, keys: string[]) {
   if (a.isAdmin) return;
-  const mine = new Set((await staffClasses(a.id)).map((c) => `CLASS:${c.grade}:${c.courseId}:${c.subject}`));
+  const mine = new Set((await teacherClasses(a.id)).map((c) => `CLASS:${c.grade}:${c.courseId}:${c.subject}`));
   if (!keys.length || keys.some((k) => !mine.has(k))) throw forbidden("You can send notices only to parents of students in your assigned classes.");
 }
 
 /** Sends now: parent + staff notifications, status SENT. Used by the route and the scheduler. */
 export async function deliver(a: Announcement) {
   const parsed = filtersSchema.safeParse(a.filters ?? {});
-  const r = await resolveAudience(a.audiences, parsed.success ? parsed.data : { courseId: undefined });
+  const r = await resolveAudience(a.audiences, parsed.success ? parsed.data : { courseId: undefined }, a.kind === "CLASS_NOTICE" ? (a.createdById ?? undefined) : undefined);
   const note = { category: (a.kind === "CLASS_NOTICE" ? "CLASSES" : "ANNOUNCEMENT") as NotificationCategory, title: a.title, body: a.message };
   await notifyParents(r.studentIds, note);
   await notifyUsers(r.staffIds, { ...note, category: "ADMIN", actionLabel: "Open", href: "/staff/notifications" });
@@ -98,7 +99,7 @@ export async function deliver(a: Announcement) {
 announcementsRouter.get("/audiences", async (req, res) => {
   const a = actor(req);
   if (!a.isAdmin) {
-    const classes = await staffClasses(a.id);
+    const classes = await teacherClasses(a.id);
     res.json({
       groups: classes.map((c) => ({ key: `CLASS:${c.grade}:${c.courseId}:${c.subject}`, label: c.label, count: c.studentCount, kind: "class" })),
     });
@@ -129,7 +130,7 @@ announcementsRouter.post("/preview", async (req, res) => {
   const a = actor(req);
   const body = parseBody(previewBody, req.body);
   await assertAudienceAllowed(a, body.audiences);
-  const r = await resolveAudience(body.audiences, body.filters);
+  const r = await resolveAudience(body.audiences, body.filters, teacherOf(a));
   res.json({ parents: r.parents, staff: r.staffIds.length, label: await audienceLabel(body.audiences) });
 });
 

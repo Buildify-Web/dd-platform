@@ -39,6 +39,15 @@ async function backendError(res: Response): Promise<{ message: string; fields?: 
 
 const str = (form: FormData, key: string) => String(form.get(key) ?? "");
 
+/** The subject picks sent as JSON: { courseId: [subject, …] }. Anything else is left for the schema to reject. */
+function parseSubjects(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export async function POST(req: NextRequest) {
   if (!isSameOrigin(req)) return json({ error: "Forbidden" }, 403);
 
@@ -84,6 +93,8 @@ export async function POST(req: NextRequest) {
     gender: str(form, "gender"),
     address: str(form, "address"),
     courseIds: form.getAll("courseIds").map(String),
+    subjectsByCourse: parseSubjects(str(form, "subjectsByCourse")),
+    board: str(form, "board"),
     learningMode: str(form, "learningMode"),
     sessionType: str(form, "sessionType"),
   });

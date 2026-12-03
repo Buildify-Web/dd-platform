@@ -3,23 +3,23 @@
 import Link from "next/link";
 import { useRef } from "react";
 import { ArrowLeft, ArrowRight, BookNote, Check, Flask, GradCap, Trophy } from "@/components/icons";
-import { gradeBands } from "@/content/courses";
+import type { GradeBand } from "@/content/courses";
 import { CircleArrow, cx } from "@/components/ui";
 
-const [foundation, boards, higher] = gradeBands;
-
 /**
- * Programme cards. Points and pills follow the site's course rules (CLAUDE.md §5) and content/courses.ts;
- * the course count comes from the same file, so it stays in sync with the Courses page.
+ * Programme cards. Points and pills follow the site's course rules (CLAUDE.md §5). The course
+ * counts come from the live bands the page passes in, so they match the Courses page.
  */
-const stages = [
+function buildStages(bands: GradeBand[]) {
+  const [foundation, boards, higher] = bands;
+  return [
   {
     key: "foundation",
     title: "Foundation",
     grades: "Pre-KG – Grade 8",
     desc: "Daily tuition that builds strong basics across school subjects.",
     points: ["Phonics for Pre-KG to Grade 2", "Group or one-on-one classes"],
-    tags: ["Regular tuition", "Phonics", "All subjects"],
+    tags: ["Regular tuition", "Olympiad & Spell Bee", "All subjects"],
     count: `${foundation?.courses.length ?? 0} courses`,
     href: "/courses?grade=foundation",
     Icon: BookNote,
@@ -43,7 +43,7 @@ const stages = [
     grades: "Grades 9 – 10",
     desc: "Board-focused tuition with weekly tests and answer-writing practice.",
     points: ["Maths & Science included by default", "State Board, Matric, CBSE & IGCSE"],
-    tags: ["Maths & Science", "Tamil", "English", "Social"],
+    tags: ["Maths", "Science", "English", "Tamil"],
     count: `${boards?.courses.length ?? 0} subjects`,
     href: "/courses?grade=9-10",
     Icon: GradCap,
@@ -53,18 +53,20 @@ const stages = [
     key: "higher",
     title: "Higher secondary",
     grades: "Grades 11 – 12",
-    desc: "Science and Commerce subjects, taught around the board exams.",
+    desc: "Physics, Chemistry and Maths, taught around the board exams.",
     points: ["Science & Commerce streams", "Online or offline, group or 1:1"],
-    tags: ["Physics", "Chemistry", "Maths", "Accounts", "Economics"],
+    tags: ["Physics", "Chemistry", "Maths"],
     count: `${higher?.courses.length ?? 0} subjects`,
     href: "/courses?grade=11-12",
     Icon: Flask,
     t: { block: "bg-sage", text: "text-ink", sub: "text-ink-soft", disc: "bg-brand text-white", chip: "bg-white/60 text-brand", tick: "bg-brand text-white", pill: "text-brand" },
   },
-];
+  ];
+}
 
-export function StagesCarousel() {
+export function StagesCarousel({ bands }: { bands: GradeBand[] }) {
   const track = useRef<HTMLUListElement>(null);
+  const stages = buildStages(bands);
 
   const scroll = (dir: 1 | -1) => {
     const el = track.current;

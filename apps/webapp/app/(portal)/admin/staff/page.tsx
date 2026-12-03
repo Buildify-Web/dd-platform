@@ -13,7 +13,7 @@ type Row = { id: string; name: string; mobile: string | null; subject: string | 
 type Data = { stats: { active: number; unassigned: number; notMarked: number; updatesToday: number }; pendingRegistrations: number; rows: Row[] };
 
 const statusPill = (s: string) =>
-  s === "ACTIVE" ? <Pill tone="green">Active</Pill> : s === "INVITED" || s === "PENDING_APPROVAL" ? <Pill tone="blue">Invited</Pill> : s === "DISABLED" ? <Pill tone="red">Disabled</Pill> : <Pill>{s}</Pill>;
+  s === "ACTIVE" ? <Pill tone="green">Active</Pill> : s === "INVITED" || s === "PENDING_APPROVAL" ? <Pill tone="blue">Invited</Pill> : s === "DISABLED" ? <Pill tone="red">Disabled</Pill> : s === "NO_LOGIN" ? <Pill tone="sun">No login yet</Pill> : <Pill>{s}</Pill>;
 
 /** Design: "Staff" (People / Staff). */
 export default async function StaffPage({ searchParams }: { searchParams: SearchParams }) {

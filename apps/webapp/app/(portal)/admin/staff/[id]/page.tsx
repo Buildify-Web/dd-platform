@@ -1,14 +1,18 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Avatar, Card } from "@/components/ui/kit";
+import { Avatar, BackLink, Card } from "@/components/ui/kit";
+import { teachingView } from "@dd/shared/domain";
 import { api } from "@/lib/api";
 import { getMeta, requireAdmin, type ClassInfo } from "@/lib/portal";
-import { AccountActions, AssignmentEditor, TimetableEditor } from "./StaffEditors";
+import { AccountActions, AssignmentEditor } from "./StaffEditors";
+import { TimetableEditor } from "./TimetableEditor";
+import { GiveLoginForm, RosterCard } from "./LoginAndRoster";
 
 export const metadata: Metadata = { title: "Staff member" };
 
 type Detail = {
-  staff: { id: string; name: string; email: string; mobileMasked: string | null; subject: string | null; designation: string; staffCode: string | null; status: string; rfid: string | null };
+  staff: { id: string; name: string; email: string | null; hasLogin: boolean; mobileMasked: string | null; subject: string | null; designation: string; staffCode: string | null; status: string; rfid: string | null };
+  roster: { subjects: string[]; students: { id: string; code: string; name: string; grade: string; subjects: string[] }[] };
   assignment: { selection: { grade: string; courseId: string; subjects: string[] }[] };
   classes: ClassInfo[];
   studentsVisible: number;
@@ -29,8 +33,10 @@ export default async function StaffDetailPage({ params }: { params: Promise<{ id
   const grades = new Set(d.classes.map((c) => c.grade)).size;
   const courses = new Set(d.classes.map((c) => c.courseId)).size;
   const short = `${s.name.split(" ")[0]} ${s.name.split(" ")[1]?.[0] ?? ""}.`.replace(" .", "");
+  const statusLabel = s.status === "ACTIVE" ? "Active" : s.status === "DISABLED" ? "Disabled" : s.status === "NO_LOGIN" ? "No login yet" : "Invited · not activated";
   return (
     <>
+      <BackLink href="/admin/staff" label="Back to staff" />
       <p className="mb-2 text-[12.5px] text-muted">
         <Link href="/admin/staff" className="hover:text-ink">
           Staff
@@ -47,16 +53,17 @@ export default async function StaffDetailPage({ params }: { params: Promise<{ id
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`inline-flex h-9 items-center rounded-full px-4 text-[13px] ${s.status === "ACTIVE" ? "bg-ok-tint text-brand-deep" : s.status === "DISABLED" ? "bg-danger-tint text-danger-ink" : "bg-info-tint text-info-ink"}`}>
-              {s.status === "ACTIVE" ? "Active" : s.status === "DISABLED" ? "Disabled" : "Invited · not activated"}
+            <span className={`inline-flex h-9 items-center rounded-full px-4 text-[13px] ${s.status === "ACTIVE" ? "bg-ok-tint text-brand-deep" : s.status === "DISABLED" ? "bg-danger-tint text-danger-ink" : s.status === "NO_LOGIN" ? "bg-sun-tint text-ink" : "bg-info-tint text-info-ink"}`}>
+              {statusLabel}
             </span>
-            <AccountActions id={s.id} status={s.status} name={s.name} />
+            {s.hasLogin && <AccountActions id={s.id} status={s.status} name={s.name} />}
           </div>
         </div>
       </Card>
       <div className="grid gap-3 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
         <div className="grid content-start gap-3">
-          <AssignmentEditor staffId={s.id} initial={d.assignment} courses={meta.courses} />
+          {!s.hasLogin && <GiveLoginForm staffId={s.id} name={s.name} />}
+          <AssignmentEditor staffId={s.id} initial={d.assignment} courses={teachingView(meta.courses)} roster={d.roster.students} />
           <TimetableEditor staffId={s.id} classes={d.classes} />
         </div>
         <div className="grid content-start gap-3">
@@ -83,6 +90,9 @@ export default async function StaffDetailPage({ params }: { params: Promise<{ id
             </dl>
           </Card>
         </div>
+      </div>
+      <div className="mt-3">
+        <RosterCard subjects={d.roster.subjects} students={d.roster.students} />
       </div>
     </>
   );

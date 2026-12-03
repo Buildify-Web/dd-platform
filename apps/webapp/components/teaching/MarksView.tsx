@@ -1,8 +1,9 @@
-import { gradeLabel, gradeNumber, type Grade } from "@dd/shared/domain";
+import { gradeLabel, gradeNumber, teachingView, type Grade } from "@dd/shared/domain";
 import { FilterSelect } from "@/components/ui/client";
 import { Card, Empty, labelCls, Notice, PageHeader } from "@/components/ui/kit";
 import { api, param, qs, type SearchParams } from "@/lib/api";
 import { classQuery, getMeta, type ClassInfo, type Meta } from "@/lib/portal";
+import { courseLabel, subjectsFor } from "@/lib/subjects";
 import { MarksEditor, NewTestButton, VisibilityToggle, type MarksSheet } from "./MarksClient";
 
 type ClassOpt = { key: string; grade: Grade; courseId: string; subject: string; label: string };
@@ -10,9 +11,9 @@ type ClassOpt = { key: string; grade: Grade; courseId: string; subject: string; 
 /** Admin: every course × grade, split into subjects (Maths & Science → Maths, Science). */
 function adminClasses(meta: Meta): ClassOpt[] {
   const out: ClassOpt[] = [];
-  for (const c of meta.courses)
+  for (const c of teachingView(meta.courses))
     for (const g of c.grades)
-      for (const s of c.subjects.length ? c.subjects : [""]) out.push({ key: `${g}.${c.id}.${s}`, grade: g, courseId: c.id, subject: s, label: s || c.name });
+      for (const s of subjectsFor(c, g).length ? subjectsFor(c, g) : [""]) out.push({ key: `${g}.${c.id}.${s}`, grade: g, courseId: c.id, subject: s, label: s || courseLabel(c) });
   return out;
 }
 const staffClasses = (cs: ClassInfo[]): ClassOpt[] => cs.map((c) => ({ key: c.key, grade: c.grade, courseId: c.courseId, subject: c.subject, label: c.subject || c.courseName }));

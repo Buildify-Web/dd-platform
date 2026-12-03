@@ -4,8 +4,14 @@ import { emailSchema } from "@dd/shared/auth";
 import {
   ADDRESS_MAX,
   ageOn,
+  boardLabel,
   effectiveSessionType,
+  FLAT_SUBJECT_LIMIT,
   genderLabel,
+  hasSubjectChoice,
+  monthlyFor,
+  selectedCourseIds,
+  type SubjectPicks,
   isGender,
   formatINR,
   GRADES,
@@ -17,14 +23,17 @@ import {
   mobileIssue,
   personNameSchema,
   sessionTypeLabel,
+  type Board,
   type Grade,
   type LearningMode,
   type SessionType,
+  ALL_SUBJECTS,
 } from "@dd/shared/domain";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState } from "react";
-import { Chip, Dialog, Field, Segmented, SelectBox, useAction, useToast } from "@/components/ui/client";
+import { Dialog, Field, Segmented, SelectBox, useAction, useToast } from "@/components/ui/client";
 import { btn, Card, cx, inputCls, Pill, textareaCls } from "@/components/ui/kit";
+import { SubjectPicker } from "@/components/courses/SubjectPicker";
 import { approveRegistration, rejectRegistration, requestRegistrationInfo, uploadFile } from "@/lib/actions";
 import type { CourseLite } from "@/lib/portal";
 
@@ -54,6 +63,16 @@ const nameErr = (v: string) => {
   return r.success ? undefined : r.error.issues[0]?.message;
 };
 
+/** Subject picks from the saved registration: { courseId: [subject, …] }. Anything else is ignored. */
+function picksFrom(v: unknown): SubjectPicks {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  return Object.fromEntries(
+    Object.entries(v as Record<string, unknown>)
+      .filter((entry): entry is [string, unknown[]] => Array.isArray(entry[1]))
+      .map(([id, list]) => [id, list.filter((s): s is string => typeof s === "string")]),
+  );
+}
+
 export function RegistrationReview({ r, courses }: { r: Registration; courses: CourseLite[] }) {
   const router = useRouter();
   const toast = useToast();
@@ -72,6 +91,8 @@ export function RegistrationReview({ r, courses }: { r: Registration; courses: C
     address: str(r.data.address),
     subject: str(r.data.subject),
     courseIds: Array.isArray(r.data.courseIds) ? (r.data.courseIds as string[]) : [],
+    subjectsByCourse: picksFrom(r.data.subjectsByCourse),
+    board: (r.data.board === "CBSE" || r.data.board === "STATE_BOARD" || r.data.board === "NIOS" || r.data.board === "IGCSE" || r.data.board === "IB" ? r.data.board : "") as Board | "",
     learningMode: (r.data.learningMode === "ONE_ON_ONE" ? "ONE_ON_ONE" : "GROUP") as LearningMode,
     sessionType: (r.data.sessionType === "ONLINE" ? "ONLINE" : "OFFLINE") as SessionType,
   }));
@@ -85,10 +106,34 @@ export function RegistrationReview({ r, courses }: { r: Registration; courses: C
     setServerErrors((e) => ({ ...e, [k]: "" }));
   };
 
-  const gradeCourses = useMemo(() => (f.grade ? courses.filter((c) => c.grades.includes(f.grade as Grade)) : []), [courses, f.grade]);
+  // The courses for this grade, board and session type, as the website offers them.
+  const gradeCourses = useMemo(
+    () =>
+      f.grade
+        ? courses.filter((c) => c.grades.includes(f.grade as Grade) && c.learningMode === f.learningMode && (!f.board || c.boards.length === 0 || c.boards.includes(f.board)))
+        : [],
+    [courses, f.grade, f.board, f.learningMode],
+  );
   const mandatory = gradeCourses.filter((c) => c.isMandatory && f.grade && [9, 10].includes(gradeNumber(f.grade as Grade)));
-  const selected = new Set([...f.courseIds.filter((id) => gradeCourses.some((c) => c.id === id)), ...mandatory.map((c) => c.id)]);
-  const monthly = gradeCourses.filter((c) => selected.has(c.id)).reduce((t, c) => t + c.monthlyFee, 0);
+  const mandatoryIds = mandatory.map((c) => c.id);
+  // Courses with a subject list (picked subject by subject) and the courses taken whole (Olympiad, 1-to-1).
+  const subjectCourseIds = new Set(
+    gradeCourses.filter((c) => hasSubjectChoice({ pricing: c.pricing, subjects: f.grade ? (c.gradeSubjects[f.grade as Grade] ?? []) : [] })).map((c) => c.id),
+  );
+  // The subjects picked per course, checked against the grade's list. A mandatory course with no picks takes its whole list.
+  const picks: SubjectPicks = Object.fromEntries(
+    gradeCourses
+      .filter((c) => subjectCourseIds.has(c.id))
+      .map((c) => {
+        const list = c.gradeSubjects[f.grade as Grade] ?? [];
+        const chosen = (f.subjectsByCourse[c.id] ?? []).filter((s) => list.includes(s));
+        return [c.id, chosen.length === 0 && mandatoryIds.includes(c.id) ? list : chosen] as const;
+      }),
+  );
+  const plainIds = [...new Set([...f.courseIds.filter((id) => gradeCourses.some((c) => c.id === id && !subjectCourseIds.has(c.id))), ...mandatoryIds.filter((id) => !subjectCourseIds.has(id))])];
+  const selectedList = selectedCourseIds(plainIds, picks);
+  const selected = new Set(selectedList);
+  const monthly = monthlyFor(gradeCourses, selectedList, picks);
   const session = effectiveSessionType(f.learningMode, f.sessionType);
 
   // Live validation (same rules as the backend, from @dd/shared).
@@ -96,6 +141,7 @@ export function RegistrationReview({ r, courses }: { r: Registration; courses: C
     ? {
         studentName: nameErr(f.studentName),
         grade: f.grade ? undefined : "Choose a grade.",
+        board: f.board ? undefined : "Choose the board.",
         fatherName: nameErr(f.fatherName),
         motherName: nameErr(f.motherName),
         mobile: mobileIssue(f.mobile) ?? undefined,
@@ -114,7 +160,20 @@ export function RegistrationReview({ r, courses }: { r: Registration; courses: C
 
   const payload = () =>
     student
-      ? { studentName: f.studentName.trim(), grade: f.grade, fatherName: f.fatherName.trim(), motherName: f.motherName.trim(), mobile: f.mobile.trim(), email: f.email.trim(), address: f.address.trim(), courseIds: [...selected], learningMode: f.learningMode, sessionType: session }
+      ? {
+          studentName: f.studentName.trim(),
+          grade: f.grade,
+          fatherName: f.fatherName.trim(),
+          motherName: f.motherName.trim(),
+          mobile: f.mobile.trim(),
+          email: f.email.trim(),
+          address: f.address.trim(),
+          board: f.board || undefined,
+          courseIds: selectedList,
+          subjectsByCourse: Object.fromEntries(selectedList.filter((id) => (picks[id] ?? []).length > 0).map((id) => [id, picks[id]!])),
+          learningMode: f.learningMode,
+          sessionType: session,
+        }
       : { name: f.name.trim(), mobile: f.mobile.trim(), email: f.email.trim(), address: f.address.trim(), subject: f.subject.trim() };
 
   const afterDecision = () => router.push(r.nextId ? `/admin/approvals/registrations/${r.nextId}` : `/admin/approvals?tab=${student ? "students" : "staff"}`);
@@ -195,7 +254,7 @@ export function RegistrationReview({ r, courses }: { r: Registration; courses: C
                     disabled={decided}
                     invalid={!!err("grade")}
                     placeholder=""
-                    onChange={(v) => setF((x) => ({ ...x, grade: v as Grade, courseIds: [] }))}
+                    onChange={(v) => setF((x) => ({ ...x, grade: v as Grade, courseIds: [], subjectsByCourse: {} }))}
                     options={GRADES.map((g) => ({ value: g, label: gradeLabel(g) }))}
                   />
                 )}
@@ -206,7 +265,18 @@ export function RegistrationReview({ r, courses }: { r: Registration; courses: C
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">
               {text("name", "Full name", { hint: "Letters, . and spaces · max 100" })}
-              {text("subject", "Subject", { required: false })}
+              <Field label="Subject" error={err("subject")}>
+                {(id) => (
+                  <SelectBox
+                    id={id}
+                    value={f.subject}
+                    disabled={decided}
+                    placeholder="No subject"
+                    onChange={(v) => set("subject", v)}
+                    options={ALL_SUBJECTS.map((x) => ({ value: x, label: x }))}
+                  />
+                )}
+              </Field>
             </div>
           )}
         </Card>
@@ -262,40 +332,58 @@ export function RegistrationReview({ r, courses }: { r: Registration; courses: C
 
         {student && (
           <Card title={`Courses for ${f.grade ? gradeLabel(f.grade as Grade) : "…"}`} action={mandatory.length ? <span className="text-[12px] text-muted">{mandatory[0]!.name} is mandatory and on by default</span> : null}>
-            {!f.grade ? (
-              <p className="text-[13.5px] text-muted">Choose a grade first.</p>
+            {!f.grade || !f.board ? (
+              <p className="text-[13.5px] text-muted">{!f.grade ? "Choose a grade first." : "Choose the board to see the courses."}</p>
             ) : (
-              <div className="flex flex-wrap gap-2">
-                {gradeCourses.map((c) => {
-                  const isMand = mandatory.some((m) => m.id === c.id);
-                  if (isMand)
-                    return (
-                      <span key={c.id} className="inline-flex h-9 items-center gap-1.5 rounded-full bg-ink px-4 text-[13.5px] text-white">
-                        {c.name}
-                        <span className="text-[11px] text-white/70">· required</span>
-                      </span>
-                    );
-                  return (
-                    <Chip
-                      key={c.id}
-                      selected={selected.has(c.id)}
-                      disabled={decided}
-                      onClick={() => set("courseIds", selected.has(c.id) ? f.courseIds.filter((x) => x !== c.id) : [...f.courseIds, c.id])}
-                    >
-                      {c.name}
-                    </Chip>
-                  );
-                })}
-                {!gradeCourses.length && <p className="text-[13.5px] text-muted">No published courses for this grade yet.</p>}
-              </div>
+              <SubjectPicker
+                courses={gradeCourses}
+                grade={f.grade}
+                plainIds={plainIds}
+                picks={picks}
+                mandatoryIds={mandatoryIds}
+                disabled={decided}
+                onPlain={(id) => set("courseIds", plainIds.includes(id) ? f.courseIds.filter((x) => x !== id) : [...f.courseIds, id])}
+                onSubject={(courseId, subject) => {
+                  const current = picks[courseId] ?? [];
+                  const flat = gradeCourses.find((c) => c.id === courseId)?.pricing === "FLAT";
+                  const next = current.includes(subject) ? current.filter((s) => s !== subject) : flat && current.length >= FLAT_SUBJECT_LIMIT ? current : [...current, subject];
+                  set("subjectsByCourse", { ...f.subjectsByCourse, [courseId]: next });
+                }}
+              />
             )}
             {err("courseIds") && <p className="mt-2 text-[12px] text-danger">{err("courseIds")}</p>}
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              <div>
-                <p className="mb-1.5 text-[12.5px] text-ink-soft">Learning mode</p>
-                <Segmented label="Learning mode" disabled={decided} value={f.learningMode} onChange={(v) => set("learningMode", v)} options={[{ value: "GROUP", label: "Group" }, { value: "ONE_ON_ONE", label: "One-on-one" }]} />
-              </div>
-              <div>
+              <Field label="Board" required error={err("board")}>
+                {(id) => (
+                  <SelectBox
+                    id={id}
+                    value={f.board}
+                    disabled={decided}
+                    invalid={!!err("board")}
+                    placeholder="Select the board"
+                    onChange={(v) => setF((x) => ({ ...x, board: v as Board | "", courseIds: [], subjectsByCourse: {} }))}
+                    options={[
+                      { value: "CBSE", label: boardLabel.CBSE },
+                      { value: "STATE_BOARD", label: boardLabel.STATE_BOARD },
+                    ]}
+                  />
+                )}
+              </Field>
+              <Field label="Learning mode" required>
+                {(id) => (
+                  <SelectBox
+                    id={id}
+                    value={f.learningMode}
+                    disabled={decided}
+                    onChange={(v) => setF((x) => ({ ...x, learningMode: v as LearningMode, courseIds: [], subjectsByCourse: {}, sessionType: v === "ONE_ON_ONE" ? "ONLINE" : x.sessionType }))}
+                    options={[
+                      { value: "GROUP", label: "Group" },
+                      { value: "ONE_ON_ONE", label: "One-on-one" },
+                    ]}
+                  />
+                )}
+              </Field>
+              <div className="sm:col-span-2">
                 <p className="mb-1.5 text-[12.5px] text-ink-soft">Session type</p>
                 <Segmented
                   label="Session type"
@@ -316,9 +404,10 @@ export function RegistrationReview({ r, courses }: { r: Registration; courses: C
           <dl className="divide-y divide-line text-[13.5px]">
             {student ? (
               <>
+                <Row k="Board" v={f.board ? boardLabel[f.board] : "Not given"} />
                 <Row k="Monthly fee" v={formatINR(monthly)} />
                 <Row k="Courses" v={String(selected.size)} />
-                <Row k="Mode" v={`${sessionTypeLabel(session)} · ${learningModeLabel(f.learningMode)}`} />
+                <Row k="Mode" v={`${learningModeLabel(f.learningMode)} · ${sessionTypeLabel(session)}`} />
               </>
             ) : (
               <>
