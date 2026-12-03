@@ -4,8 +4,6 @@ export type AsideItem = { title: string; detail: string; status: "syncing" | "do
 export type AsideContent = {
   title: React.ReactNode;
   body: React.ReactNode;
-  /** Optional photos from the school's website, shown under the text. */
-  photos?: { src: string; alt: string }[];
   /** The two activity cards. A third, skeleton card is always drawn under them. */
   items: [AsideItem, AsideItem];
 };
@@ -16,7 +14,7 @@ export type AsideContent = {
  * The cards illustrate what the portal does. They are sample content, not live data:
  * nothing about the institute is shown before sign-in.
  */
-export function AuthAside({ title, body, items, photos }: AsideContent) {
+export function AuthAside({ title, body, items }: AsideContent) {
   return (
     <aside
       aria-label="About the portal"
@@ -28,21 +26,6 @@ export function AuthAside({ title, body, items, photos }: AsideContent) {
         <h2 className="text-[clamp(1.9rem,2.55vw,2.15rem)] font-normal leading-[1.13] tracking-[-0.015em] text-ink">{title}</h2>
         <p className="mt-3 text-[15px] leading-[1.55] text-ink-soft">{body}</p>
       </div>
-
-      {photos && photos.length > 0 && (
-        <div className={`relative z-10 mt-6 grid gap-3 px-8 ${photos.length > 2 ? "grid-cols-3" : "grid-cols-2"}`}>
-          {photos.map((p) => (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              key={p.src}
-              src={p.src}
-              alt={p.alt}
-              loading="lazy"
-              className="aspect-[4/3] w-full rounded-[14px] border border-white/60 object-cover shadow-[0_12px_28px_-18px_rgba(23,38,15,0.45)]"
-            />
-          ))}
-        </div>
-      )}
 
       <ul aria-hidden className="relative z-10 mt-auto flex flex-col gap-2 px-[29px] pb-[33px] pr-[30px]">
         <ActivityCard item={items[0]} className="anim-rise [animation-delay:120ms]" />
