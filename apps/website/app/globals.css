@@ -26,8 +26,10 @@
 @layer base {
   html {
     -webkit-text-size-adjust: 100%;
-    scroll-behavior: smooth;
     scroll-padding-top: 6rem;
+  }
+  html:has(:target) {
+    scroll-behavior: smooth;
   }
   body {
     background: #ffffff;

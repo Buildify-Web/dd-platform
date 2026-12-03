@@ -22,11 +22,6 @@ export const asides = {
   adminLogin: {
     title: "Manage every class, fee and approval",
     body: "One portal for registrations, enrolments, fees, RFID attendance and parent communication.",
-    photos: [
-      { src: "/auth/teaching-team.webp", alt: "Dynamic Donalds teaching team" },
-      { src: "/auth/class-group-whiteboard.webp", alt: "A class at Dynamic Donalds" },
-      { src: "/auth/dd-family-team.webp", alt: "The Dynamic Donalds family" },
-    ],
     items: [
       { title: "Registrations to review", detail: "Parents and staff, in Approvals", status: "syncing" },
       { title: "Monthly fees", detail: "Generated for active students", status: "done" },

@@ -45,17 +45,17 @@ export default async function EnquiryPage({ searchParams }: { searchParams: Prom
             </p>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
-            <a href={site.phoneHref} className="lift group flex h-[120px] flex-col justify-between rounded-[1.25rem] bg-white p-4 sm:h-[150px]">
-              <span className="flex items-start justify-between text-xs text-muted">
-                Call us <Phone className="size-5 text-ink transition-transform duration-500 group-hover:-rotate-12 group-hover:scale-110" />
+            <a href={site.phoneHref} className="lift group flex flex-col justify-between gap-3 rounded-[1.25rem] bg-white p-4">
+              <span className="flex items-center justify-between text-xs text-muted">
+                Call us <Phone className="size-4 text-ink transition-transform duration-500 group-hover:-rotate-12 group-hover:scale-110" />
               </span>
-              <span className="text-2xl font-semibold text-ink-soft">{site.phoneDisplay}</span>
+              <span className="text-base font-semibold leading-snug text-ink">{site.phoneDisplay}</span>
             </a>
-            <a href={site.emailHref} className="lift group flex h-[120px] flex-col justify-between rounded-[1.25rem] bg-sun p-4 sm:h-[150px]">
-              <span className="flex items-start justify-between text-xs text-ink-soft">
-                Email us <Mail className="size-5 text-ink transition-transform duration-500 group-hover:-rotate-12 group-hover:scale-110" />
+            <a href={site.emailHref} className="lift group flex flex-col justify-between gap-3 rounded-[1.25rem] bg-sun p-4">
+              <span className="flex items-center justify-between text-xs text-ink-soft">
+                Email us <Mail className="size-4 text-ink transition-transform duration-500 group-hover:-rotate-12 group-hover:scale-110" />
               </span>
-              <span className="break-all text-base font-semibold text-ink-soft">{site.email}</span>
+              <span className="break-all text-sm font-semibold leading-snug text-ink sm:text-[0.85rem]">{site.email}</span>
             </a>
           </div>
         </div>

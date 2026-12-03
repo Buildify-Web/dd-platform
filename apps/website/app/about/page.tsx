@@ -74,10 +74,10 @@ function SectionHead({
 }) {
   return (
     <div className={className}>
-      <p className="eyebrow">{eyebrow}</p>
+      <p className="eyebrow !text-sm !font-medium">{eyebrow}</p>
       <div className="mt-8 flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
         <h2 className="section-title text-4xl text-ink md:text-[2.75rem]">{title}</h2>
-        {aside ? <p className="max-w-[17rem] text-xs leading-relaxed text-ink-soft md:mb-1 md:text-right">{aside}</p> : null}
+        {aside ? <p className="max-w-[20rem] text-sm leading-relaxed text-ink-soft md:mb-1 md:text-right">{aside}</p> : null}
       </div>
     </div>
   );
@@ -99,7 +99,6 @@ function MedalDiscs({ className }: { className?: string }) {
             "grid size-12 place-items-center rounded-full shadow-[0_6px_16px_-6px_rgba(23,38,15,0.45),inset_0_1px_0_rgba(255,255,255,0.6)] ring-[3px] ring-white transition-transform duration-500 group-hover:-translate-y-1",
             d.cls,
           )}
-          style={{ transitionDelay: `${i * 70}ms` }}
         >
           <Medal className="size-5" />
           <span className="sr-only">{d.label}</span>
@@ -156,11 +155,11 @@ function HeroCollage() {
         <div className="flex flex-col">
           {/* chip in the space above the right photo */}
           <div aria-hidden className="lift anim-float mb-4 ml-auto w-fit rounded-full bg-ink py-2 pl-2 pr-4 text-white shadow-[0_12px_30px_-12px_rgba(0,0,0,0.45)] [animation-delay:-3s] sm:mb-5">
-            <span className="flex items-center gap-2 text-xs sm:text-sm">
+            <span className="flex items-center gap-2 whitespace-nowrap text-xs sm:text-sm">
               <span className="grid size-7 place-items-center rounded-full bg-sun text-ink">
-                <Heart className="size-3.5" />
+                <Trophy className="size-3.5" />
               </span>
-              Since 2013
+              100% Pass results
             </span>
           </div>
           <HeroPhoto
@@ -179,7 +178,7 @@ function Hero() {
     <HeroFrame>
       <div className="relative grid gap-12 px-5 pb-10 pt-12 md:px-8 lg:grid-cols-[1fr_1.05fr] lg:items-center lg:gap-8 lg:pb-14 lg:pt-14">
         <div className="relative z-10">
-          <p className="eyebrow mb-6">About us</p>
+          <p className="eyebrow mb-6 !text-sm !font-medium">About us</p>
           <h1 className="display text-[clamp(2.3rem,11vw,3.2rem)] text-ink sm:text-6xl lg:text-[clamp(3.2rem,5vw,4.6rem)]">
             A learning
             <br />
@@ -200,6 +199,7 @@ function Hero() {
             </PillButton>
           </div>
         </div>
+        
         <HeroCollage />
       </div>
 
@@ -299,7 +299,7 @@ function Story() {
           </div>
 
           <div className="min-w-0">
-            <p className="eyebrow">Our story</p>
+            <p className="eyebrow !text-sm !font-medium">Our story</p>
             <h2 className="section-title mt-8 text-4xl text-ink md:text-[2.75rem]">
               Born from a simple dream, grown into a <span className="text-brand">trusted learning family</span>
             </h2>
@@ -889,14 +889,9 @@ export default function AboutPage() {
           </>
         }
         actions={
-          <>
-            <PillButton href="/enquiry" circle="sun">
-              Send an enquiry
-            </PillButton>
-            <a href={site.phoneHref} className="btn-gloss btn-gloss-light rounded-full bg-mist px-6 py-3.5 text-sm text-ink hover:bg-sun">
-              {site.phoneDisplay}
-            </a>
-          </>
+          <PillButton href="/enquiry" circle="sun">
+            Send an enquiry
+          </PillButton>
         }
       />
     </>

@@ -503,6 +503,17 @@ competitionsRouter.post("/:id/archive", async (req, res) => {
   res.json({ ok: true });
 });
 
+/** Deletes a competition for good. Only when nobody has registered: registrations hold fee records, so archive those instead. */
+competitionsRouter.delete("/:id", async (req, res) => {
+  const id = idParam(req.params.id, "That competition");
+  const c = await db().competition.findUnique({ where: { id }, select: { name: true, _count: { select: { registrations: true } } } });
+  if (!c) throw notFound("That competition");
+  if (c._count.registrations > 0) throw conflict(`${c.name} has ${c._count.registrations} registration${c._count.registrations === 1 ? "" : "s"}, so it can't be deleted. Archive it instead.`);
+  await db().competition.delete({ where: { id } });
+  await audit(req, { area: "COURSES", action: "competition.delete", summary: `deleted the competition ${c.name}`, entityType: "Competition", entityId: id });
+  res.json({ ok: true });
+});
+
 // ───────────────────────────── Public catalogue (website) ─────────────────────────────
 
 /** Published courses for the public website. No login; only the fields the site shows. */

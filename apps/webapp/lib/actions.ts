@@ -206,6 +206,9 @@ export async function saveCompetition(cid: string | null, body: Record<string, u
 export async function archiveCompetition(cid: string, archived: boolean) {
   return call("POST", `/v1/competitions/${id(cid)}/archive`, { archived });
 }
+export async function deleteCompetition(cid: string) {
+  return call("DELETE", `/v1/competitions/${id(cid)}`);
+}
 
 // ── Teaching ──
 export async function saveAttendance(body: { date: string; grade: string; courseId?: string; session: string; entries: { studentId: string; status: string }[] }) {

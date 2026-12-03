@@ -17,6 +17,7 @@
   "dependencies": {
     "@dd/db": "workspace:*",
     "@dd/shared": "workspace:*",
+    "@getbrevo/brevo": "^6.2.0",
     "@node-rs/argon2": "^2.2.2",
     "express": "^5.3.0",
     "helmet": "^8.3.0",
