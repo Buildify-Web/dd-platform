@@ -5,7 +5,7 @@ import { useState } from "react";
 import { IPlus, ITrash } from "@/components/portal/icons";
 import { ActionButton, Chip, Dialog, Field, Toggle, useAction } from "@/components/ui/client";
 import { btn, cx, inputBase, inputCls, textareaCls } from "@/components/ui/kit";
-import { archiveCompetition, saveCompetition } from "@/lib/actions";
+import { archiveCompetition, deleteCompetition, saveCompetition } from "@/lib/actions";
 
 export type CompetitionRow = {
   id: string;
@@ -164,6 +164,14 @@ export function CompetitionActions({ c, archived }: { c: CompetitionRow; archive
       )}
       <ActionButton className={btn.whiteSm} action={() => archiveCompetition(c.id, !archived)} success={archived ? "Restored." : "Archived."}>
         {archived ? "Restore" : "Archive"}
+      </ActionButton>
+      <ActionButton
+        className={btn.whiteSm}
+        action={() => deleteCompetition(c.id)}
+        success="Deleted."
+        confirm={{ title: `Delete ${c.name}?`, body: "It's removed for good. Competitions with registrations can't be deleted; archive those instead.", confirmLabel: "Delete", danger: true }}
+      >
+        Delete
       </ActionButton>
       {open && <CompetitionDialog open={open} onClose={() => setOpen(false)} c={c} />}
     </span>

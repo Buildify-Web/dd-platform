@@ -32,7 +32,7 @@ const feeTone = { PAID: "green", PARTIAL: "sun", UNPAID: "red", NOT_ALLOCATED: "
 export default async function StudentsPage({ searchParams }: { searchParams: SearchParams }) {
   await requireAdmin("/admin/students");
   const sp = await searchParams;
-  const f = { q: param(sp.q), grade: param(sp.grade), board: param(sp.board), courseId: param(sp.courseId), mode: param(sp.mode), status: param(sp.status), page: Number(param(sp.page)) || 1 };
+  const f = { q: param(sp.q), grade: param(sp.grade), board: param(sp.board), courseId: param(sp.courseId), mode: param(sp.mode) || "ALL", status: param(sp.status), page: Number(param(sp.page)) || 1 };
   const [d, meta, pending] = await Promise.all([
     api<Data>(`/v1/students${qs(f)}`),
     getMeta("admin"),
@@ -80,7 +80,8 @@ export default async function StudentsPage({ searchParams }: { searchParams: Sea
               value={f.mode}
               className="w-[160px]"
               options={[
-                { value: "", label: "Online + offline" },
+                { value: "ALL", label: "All" },
+                { value: "BOTH", label: "Online + offline" },
                 { value: "ONLINE", label: "Online" },
                 { value: "OFFLINE", label: "Offline" },
                 { value: "ONE_ON_ONE", label: "One-on-one" },

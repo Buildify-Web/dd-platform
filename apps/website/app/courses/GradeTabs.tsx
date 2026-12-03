@@ -18,7 +18,7 @@ export function GradeTabs({ bands, initial }: { bands: FeeBand[]; initial: FeeBa
           <h2 className="section-title mt-8 text-4xl text-ink md:text-[2.75rem]">{band.heading}</h2>
           {band.note && <p className="mt-3 text-sm text-ink-soft">{band.note}</p>}
         </div>
-        <div role="tablist" aria-label="Grade" className="flex w-fit gap-1 overflow-x-auto rounded-full bg-mist p-1 md:mb-8">
+        <div role="tablist" aria-label="Grade" className="no-scrollbar flex w-fit max-w-full gap-1 overflow-x-auto rounded-full bg-mist p-1 md:mb-8">
           {bands.map((b) => (
             <button
               key={b.id}

@@ -29,17 +29,20 @@ const filtersSchema = z
   .default({ courseId: undefined });
 type Filters = z.infer<typeof filtersSchema>;
 
-const audienceKey = z.string().regex(/^(ALL_PARENTS|DUES|COMPETITION|ALL_STAFF|GRADE:[A-Z0-9_]+|CLASS:[A-Z0-9_]+:[0-9a-f-]{36}:[^:]{0,60})$/);
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+const audienceKey = z.string().regex(new RegExp(`^(ALL_PARENTS|DUES|COMPETITION|ALL_STAFF|STAFF:${UUID}|GRADE:[A-Z0-9_]+|CLASS:[A-Z0-9_]+:[0-9a-f-]{36}:[^:]{0,60})$`));
 
 /** Resolves audience keys to active student ids (their parents) and staff user ids. */
 async function resolveAudience(keys: string[], filters: Filters, teacherId?: string) {
   const studentOr: Prisma.StudentWhereInput[] = [];
   let staff = false;
+  const staffPicks = new Set<string>();
   for (const k of keys) {
     if (k === "ALL_PARENTS") studentOr.push({});
     else if (k === "DUES") studentOr.push({ feeRecords: { some: { status: { in: ["UNPAID", "PARTIAL"] }, month: { lte: monthKey() } } } });
     else if (k === "COMPETITION") studentOr.push({ competitionRegs: { some: { competition: { date: { gte: new Date(`${addDays(todayIst(), -1)}T00:00:00Z`) } } } } });
     else if (k === "ALL_STAFF") staff = true;
+    else if (k.startsWith("STAFF:")) staffPicks.add(k.slice(6));
     else if (k.startsWith("GRADE:")) {
       const g = k.slice(6);
       if (isGrade(g)) studentOr.push({ grade: g });
@@ -54,7 +57,7 @@ async function resolveAudience(keys: string[], filters: Filters, teacherId?: str
   if (filters.sessionType) and.push({ sessionType: filters.sessionType });
   if (filters.learningMode) and.push({ learningMode: filters.learningMode });
   const students = studentOr.length ? await db().student.findMany({ where: { AND: [...and, { OR: studentOr }] }, select: { id: true, mobile: true } }) : [];
-  const staffUsers = staff ? await db().user.findMany({ where: { role: "STAFF", status: "ACTIVE" }, select: { id: true } }) : [];
+  const staffUsers = staff || staffPicks.size ? await db().user.findMany({ where: { role: "STAFF", status: "ACTIVE", ...(staff ? {} : { id: { in: [...staffPicks] } }) }, select: { id: true } }) : [];
   return {
     studentIds: students.map((s) => s.id),
     parents: new Set(students.map((s) => s.mobile)).size,
@@ -69,6 +72,10 @@ async function audienceLabel(keys: string[]) {
     else if (k === "DUES") parts.push("Parents with dues");
     else if (k === "COMPETITION") parts.push("Competition registrants");
     else if (k === "ALL_STAFF") parts.push("All staff");
+    else if (k.startsWith("STAFF:")) {
+      const u = await db().user.findUnique({ where: { id: k.slice(6) }, select: { name: true } });
+      if (u) parts.push(u.name);
+    }
     else if (k.startsWith("GRADE:") && isGrade(k.slice(6))) parts.push(gradeLabel(k.slice(6) as never));
     else if (k.startsWith("CLASS:")) {
       const [, g, courseId, subject] = k.split(":");
@@ -92,7 +99,7 @@ export async function deliver(a: Announcement) {
   const r = await resolveAudience(a.audiences, parsed.success ? parsed.data : { courseId: undefined }, a.kind === "CLASS_NOTICE" ? (a.createdById ?? undefined) : undefined);
   const note = { category: (a.kind === "CLASS_NOTICE" ? "CLASSES" : "ANNOUNCEMENT") as NotificationCategory, title: a.title, body: a.message };
   await notifyParents(r.studentIds, note);
-  await notifyUsers(r.staffIds, { ...note, category: "ADMIN", actionLabel: "Open", href: "/staff/notifications" });
+  await notifyUsers(r.staffIds, { ...note, category: "ADMIN", actionLabel: "View", href: `/staff/announcements/${a.id}` });
   return db().announcement.update({ where: { id: a.id }, data: { status: "SENT", sentAt: new Date(), recipientCount: r.parents + r.staffIds.length } });
 }
 
@@ -107,6 +114,7 @@ announcementsRouter.get("/audiences", async (req, res) => {
   }
   const count = async (k: string) => (await resolveAudience([k], { courseId: undefined })).parents;
   const staffCount = await db().user.count({ where: { role: "STAFF", status: "ACTIVE" } });
+  const staffPeople = await db().user.findMany({ where: { role: "STAFF", status: "ACTIVE" }, select: { id: true, name: true }, orderBy: { name: "asc" } });
   const grades = await db().student.groupBy({ by: ["grade"], where: { status: "ACTIVE" }, _count: { _all: true } });
   const gradeGroups = [];
   for (const g of GRADES) {
@@ -120,6 +128,7 @@ announcementsRouter.get("/audiences", async (req, res) => {
       { key: "DUES", label: "Parents with dues", count: await count("DUES"), kind: "dues" },
       { key: "COMPETITION", label: "Competition registrants", count: await count("COMPETITION"), kind: "competition" },
       { key: "ALL_STAFF", label: "All staff", count: staffCount, kind: "staff" },
+      ...staffPeople.map((p) => ({ key: `STAFF:${p.id}`, label: p.name, count: 1, kind: "staff" })),
     ],
   });
 });
@@ -218,6 +227,27 @@ announcementsRouter.delete("/:id", async (req, res) => {
     toLabel: "Deleted",
   });
   res.json({ ok: true });
+});
+
+/**
+ * One sent announcement, for the people it was delivered to (staff) or any admin. Staff can only open
+ * announcements that reached their notifications, so this can't be used to read other announcements.
+ */
+announcementsRouter.get("/received/:id", async (req, res) => {
+  const a = actor(req);
+  const id = idParam(req.params.id, "That announcement");
+  const delivered = await db().notification.findFirst({ where: { userId: a.id, href: `/staff/announcements/${id}` }, select: { id: true } });
+  if (!delivered && !a.isAdmin) throw notFound("That announcement");
+  const ann = await db().announcement.findUnique({ where: { id }, select: { title: true, message: true, sentAt: true, senderLabel: true, attachmentFileId: true, status: true } });
+  if (!ann || ann.status !== "SENT") throw notFound("That announcement");
+  const file = ann.attachmentFileId ? await db().storedFile.findUnique({ where: { id: ann.attachmentFileId }, select: { id: true, originalName: true, mimeType: true, deletedAt: true } }) : null;
+  res.json({
+    title: ann.title,
+    message: ann.message,
+    sentAt: ann.sentAt,
+    sender: ann.senderLabel,
+    file: file && !file.deletedAt ? { id: file.id, name: file.originalName, mimeType: file.mimeType } : null,
+  });
 });
 
 announcementsRouter.get("/", async (req, res) => {

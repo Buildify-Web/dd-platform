@@ -21,7 +21,9 @@ export const getSession = cache(async (): Promise<SessionState> => {
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!token) return { status: "signed-out" };
   const res = await backend<Me>("/v1/auth/me", { token });
-  if (res.ok) return { status: "signed-in", me: res.data };
+  // A 2xx with an empty or non-JSON body comes back as ok with no data: treat it as no session, not a crash.
+  if (res.ok && res.data?.user) return { status: "signed-in", me: res.data };
+  if (res.ok) return { status: "signed-out" };
   if (res.error.code === AUTH_ERRORS.SESSION_EXPIRED) return { status: "expired" };
   return { status: "signed-out" };
 });

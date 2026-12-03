@@ -129,13 +129,13 @@ export default async function HomePage() {
       <div className="px-2 md:px-2.5">
         <section className="rounded-[1.25rem] bg-mist py-16 md:py-20">
           <Container>
-            <p className="text-xs text-ink">Why parents choose us</p>
+            <p className="text-sm font-medium text-ink">Why parents choose us</p>
             <div className="mt-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
               <h2 className="text-4xl font-medium leading-[1.1] tracking-tight text-ink md:text-[2.6rem]">
                 Keeping up with your child’s learning
                 <br className="hidden md:block" /> shouldn’t be hard
               </h2>
-              <p className="max-w-[18rem] text-xs leading-relaxed text-ink-soft lg:mb-1 lg:text-right">
+              <p className="max-w-[20rem] text-sm leading-relaxed text-ink-soft lg:mb-1 lg:text-right">
                 From daily class notes to <strong className="font-semibold text-ink">attendance alerts</strong>, we keep you in the
                 loop <strong className="font-semibold text-ink">every step of the way.</strong>
               </p>
@@ -154,17 +154,9 @@ export default async function HomePage() {
           </>
         }
         actions={
-          <>
-            <PillButton href="/enquiry" circle="sun">
-              Send an enquiry
-            </PillButton>
-            <a
-              href={site.phoneHref}
-              className="btn-gloss btn-gloss-light rounded-full bg-mist px-6 py-3.5 text-sm text-ink hover:bg-sun"
-            >
-              {site.phoneDisplay}
-            </a>
-          </>
+          <PillButton href="/enquiry" circle="sun">
+            Send an enquiry
+          </PillButton>
         }
       />
     </>

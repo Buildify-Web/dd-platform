@@ -90,7 +90,7 @@ export default function AlumniPage() {
                   </div>
                 </div>
                 <p className="max-w-[16rem] text-xs text-ink-soft md:text-right">
-                  Real <strong className="font-semibold text-ink">Google reviews</strong> from parents and students, plus{" "}
+                   <strong className="font-semibold text-ink">Google reviews</strong> from parents and students, plus{" "}
                   <strong className="font-semibold text-ink">{site.justdialReviewsCount} reviews on Justdial</strong>.
                 </p>
               </div>

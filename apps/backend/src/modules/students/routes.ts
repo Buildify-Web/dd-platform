@@ -47,7 +47,7 @@ const listQuery = z.object({
   q: zSearch,
   grade: z.union([zGrade, z.literal("")]).optional(),
   courseId: zOptionalId,
-  mode: z.enum(["", "ONLINE", "OFFLINE", "ONE_ON_ONE", "GROUP"]).optional(),
+  mode: z.enum(["", "ALL", "BOTH", "ONLINE", "OFFLINE", "ONE_ON_ONE", "GROUP"]).optional(),
   board: z.enum(["", ...BOARDS]).optional(),
   status: z.enum(["", "ACTIVE", "INACTIVE"]).optional(),
   page: zPage,

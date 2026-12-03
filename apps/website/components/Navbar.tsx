@@ -2,8 +2,8 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { navLinks, site } from "@/lib/site";
 import { useLang } from "@/lib/i18n";
 import { BRAND_HEIGHT, BrandWordmark } from "./Brand";
@@ -39,8 +39,17 @@ function LangToggle() {
 }
 
 /** Desktop link list with a glassy pill that glides to whichever link is hovered or focused. */
-function DesktopNav({ pathname, scrolled }: { pathname: string; scrolled: boolean }) {
-  const { t } = useLang();
+function DesktopNav({
+  pathname,
+  scrolled,
+  onNavClick,
+}: {
+  pathname: string;
+  scrolled: boolean;
+  onNavClick: (e: MouseEvent<HTMLAnchorElement>, href: string) => void;
+}) {
+  const { lang, t } = useLang();
+  const ta = lang === "ta";
   const [glass, setGlass] = useState<{ left: number; width: number } | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
@@ -71,8 +80,10 @@ function DesktopNav({ pathname, scrolled }: { pathname: string; scrolled: boolea
               <Link
                 href={l.href}
                 aria-current={active ? "page" : undefined}
+                onClick={(e) => onNavClick(e, l.href)}
                 className={cx(
-                  "relative z-10 block whitespace-nowrap rounded-full px-2 py-2 text-sm text-ink transition-colors xl:px-[1.1rem]",
+                  "relative z-10 block whitespace-nowrap rounded-full py-2 text-ink transition-colors",
+                  ta ? "px-1.5 text-[0.72rem] xl:px-2 xl:text-[0.78rem]" : "px-2 text-sm xl:px-[1.1rem]",
                   active && "bg-sun font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.45),0_2px_6px_-2px_rgba(158,124,6,0.5)]",
                 )}
               >
@@ -87,14 +98,28 @@ function DesktopNav({ pathname, scrolled }: { pathname: string; scrolled: boolea
 }
 
 /**
- * Fixed navbar. Sits inside the hero frame at the top of the page and turns into a
- * frosted-glass bar once the page is scrolled, so it stays available everywhere.
+- Fixed navbar. Sits inside the hero frame at the top of the page and turns into a
+- frosted-glass bar once the page is scrolled, so it stays available everywhere.
  */
 export function Navbar() {
   const pathname = usePathname();
-  const { t } = useLang();
+  const router = useRouter();
+  const { lang, t } = useLang();
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+
+  const handleNavClick = (e: MouseEvent<HTMLAnchorElement>, href: string) => {
+    setOpen(false);
+    document.body.style.overflow = "";
+
+    if (pathname === href) {
+      e.preventDefault();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      router.refresh();
+    } else {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  };
 
   useEffect(() => {
     let frame = 0;
@@ -102,7 +127,7 @@ export function Navbar() {
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        setScrolled(window.scrollY > 24); // React skips the render when the value is unchanged
+        setScrolled(window.scrollY > 24);
       });
     };
     onScroll();
@@ -113,11 +138,6 @@ export function Navbar() {
     };
   }, []);
 
-  // Close the mobile menu on route change and lock scroll while it is open.
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- close menu when route changes
-    setOpen(false);
-  }, [pathname]);
   useEffect(() => {
     document.body.style.overflow = open ? "hidden" : "";
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
@@ -134,7 +154,8 @@ export function Navbar() {
     <header className="fixed inset-x-2 top-3.5 z-50 transform-gpu md:inset-x-2.5 lg:top-[18px]">
       <div
         className={cx(
-          "flex items-center justify-between gap-3 rounded-[1.25rem] xl:gap-4 px-4 py-2.5 transition-[background-color,box-shadow] duration-300 ease-out md:px-6 lg:px-5 xl:px-8",
+          "flex items-center justify-between rounded-[1.25rem] px-4 py-2.5 transition-[background-color,box-shadow] duration-300 ease-out md:px-6",
+          lang === "ta" ? "gap-2 lg:px-3.5 xl:gap-2.5 xl:px-5" : "gap-3 xl:gap-4 lg:px-5 xl:px-8",
           glassy
             ? "bg-mist/80 shadow-[0_10px_40px_-12px_rgba(23,38,15,0.28),inset_0_1px_0_rgba(255,255,255,0.7)] ring-1 ring-white/60 backdrop-blur-lg"
             : "bg-transparent",
@@ -143,15 +164,14 @@ export function Navbar() {
         <Link
           href="/"
           prefetch
+          onClick={(e) => handleNavClick(e, "/")}
           className={cx(
-            // One font size drives the whole lockup: the emblem is BRAND_HEIGHT em tall,
-            // exactly the height of the wordmark, so their tops and bottoms line up.
-            "flex shrink-0 origin-left items-center gap-[0.7em] text-[0.95rem] transition-transform duration-300 lg:text-[0.8rem] xl:text-[1.05rem]",
+            "flex shrink-0 origin-left items-center gap-[0.7em] text-[0.95rem] transition-transform duration-300",
+            lang === "ta" ? "lg:text-[0.75rem] xl:text-[0.9rem]" : "lg:text-[0.8rem] xl:text-[1.05rem]",
             glassy && "scale-[0.92]",
           )}
           aria-label={`${site.name} — home`}
         >
-          {/* data-brand: landing spots for the home-page intro animation (IntroLoader) */}
           <Image
             src="/logo-mark.png"
             alt=""
@@ -164,11 +184,18 @@ export function Navbar() {
           <BrandWordmark data-brand="name" />
         </Link>
 
-        <DesktopNav pathname={pathname} scrolled={glassy} />
+        <DesktopNav pathname={pathname} scrolled={glassy} onNavClick={handleNavClick} />
 
-        <div className="hidden shrink-0 items-center gap-4 lg:flex xl:gap-6">
+        <div className={cx("hidden shrink-0 items-center lg:flex", lang === "ta" ? "gap-2 xl:gap-2.5" : "gap-4 xl:gap-6")}>
           <LangToggle />
-          <Link href="/register" className="btn-gloss btn-gloss-light whitespace-nowrap rounded-full bg-white px-5 py-3 text-sm text-ink hover:bg-sun xl:px-6">
+          <Link
+            href="/register"
+            onClick={(e) => handleNavClick(e, "/register")}
+            className={cx(
+              "btn-gloss btn-gloss-light whitespace-nowrap rounded-full bg-white py-2.5 text-ink hover:bg-sun",
+              lang === "ta" ? "px-3.5 text-[0.75rem] xl:px-4 xl:text-[0.8rem]" : "px-5 py-3 text-sm xl:px-6",
+            )}
+          >
             {t("registerNow")}
           </Link>
         </div>
@@ -198,6 +225,7 @@ export function Navbar() {
                   <Link
                     href={l.href}
                     aria-current={active ? "page" : undefined}
+                    onClick={(e) => handleNavClick(e, l.href)}
                     className={cx(
                       "block rounded-full px-5 py-3 text-base text-ink transition-colors",
                       active ? "bg-sun font-medium" : "hover:bg-mist/80",
@@ -211,7 +239,11 @@ export function Navbar() {
           </ul>
           <div className="mt-3 flex items-center justify-between border-t border-line px-2 pt-3">
             <LangToggle />
-            <Link href="/register" className="btn-gloss rounded-full bg-ink px-6 py-3 text-sm text-white hover:bg-brand">
+            <Link
+              href="/register"
+              onClick={(e) => handleNavClick(e, "/register")}
+              className="btn-gloss rounded-full bg-ink px-6 py-3 text-sm text-white hover:bg-brand"
+            >
               {t("registerNow")}
             </Link>
           </div>
