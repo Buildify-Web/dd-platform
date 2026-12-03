@@ -33,6 +33,35 @@ const ICON: Record<string, React.ReactNode> = {
  * group must be picked (nothing is preselected, so nobody is messaged by accident). Optional filters:
  * course, session type, learning mode. Send now or schedule.
  */
+/** Admin: every staff member, each one pickable. The search box narrows the list by name. */
+function StaffPicker({ people, selected, onToggle }: { people: AudienceGroup[]; selected: string[]; onToggle: (k: string) => void }) {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const shown = q ? people.filter((p) => p.label.toLowerCase().includes(q)) : people;
+  return (
+    <div className="mt-4 rounded-2xl bg-frame p-3.5">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <label htmlFor="staff-search" className="text-[12.5px] text-ink-soft">
+          Specific staff <span className="text-muted">({selected.filter((k) => k.startsWith("STAFF:")).length} chosen)</span>
+        </label>
+        <input id="staff-search" type="search" placeholder="Search by name" value={query} onChange={(e) => setQuery(e.target.value)} className={cx(inputCls, "max-w-[200px] py-1.5 text-[13px]")} />
+      </div>
+      <div className="flex max-h-56 flex-wrap gap-2 overflow-y-auto pr-1">
+        {shown.map((p) => {
+          const on = selected.includes(p.key);
+          return (
+            <button key={p.key} type="button" aria-pressed={on} onClick={() => onToggle(p.key)} className={cx("inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[13px]", on ? "border-brand bg-[#eef6e7]" : "border-line bg-white hover:border-ink/25")}>
+              {on && <ICheck className="size-3" />}
+              {p.label}
+            </button>
+          );
+        })}
+        {shown.length === 0 && <p className="text-[12px] text-muted">No staff match &ldquo;{query.trim()}&rdquo;.</p>}
+      </div>
+    </div>
+  );
+}
+
 export function Composer({ groups, portal, sender, courses }: { groups: AudienceGroup[]; portal: "admin" | "staff"; sender: string; courses: { id: string; name: string }[] }) {
   const router = useRouter();
   const [selected, setSelected] = useState<string[]>([]);
@@ -45,6 +74,8 @@ export function Composer({ groups, portal, sender, courses }: { groups: Audience
   const [count, setCount] = useState<{ parents: number; staff: number; label: string } | null>(null);
   const [pending, run] = useAction();
   const toggle = (k: string) => setSelected((s) => (s.includes(k) ? s.filter((x) => x !== k) : [...s, k]));
+  const individuals = groups.filter((g) => g.key.startsWith("STAFF:"));
+  const mainGroups = groups.filter((g) => !g.key.startsWith("STAFF:"));
 
   useEffect(() => {
     if (!selected.length) return;
@@ -98,7 +129,7 @@ export function Composer({ groups, portal, sender, courses }: { groups: Audience
             <p className="text-[13.5px] text-muted">No classes assigned yet.</p>
           ) : (
             <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {groups.map((g) => {
+              {mainGroups.map((g) => {
                 const on = selected.includes(g.key);
                 return (
                   <button
@@ -117,6 +148,7 @@ export function Composer({ groups, portal, sender, courses }: { groups: Audience
               })}
             </div>
           )}
+          {portal === "admin" && individuals.length > 0 && <StaffPicker people={individuals} selected={selected} onToggle={toggle} />}
           {portal === "admin" && (
             <details className="mt-3 rounded-2xl bg-frame px-4 py-3 text-[13px]">
               <summary className="cursor-pointer text-ink-soft">More filters (optional): course, session type, learning mode</summary>
@@ -151,7 +183,7 @@ export function Composer({ groups, portal, sender, courses }: { groups: Audience
           {file ? (
             <UploadField purpose="ANNOUNCEMENT" accept=".pdf,image/*" maxMb={5} hint="" value={file} onChange={setFile} compact />
           ) : (
-            <div className="flex items-center gap-3 rounded-2xl bg-frame p-3.5">
+            <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-frame p-3.5">
               <span className="grid size-9 place-items-center rounded-xl bg-sage text-brand">
                 <IClip className="size-[18px]" />
               </span>

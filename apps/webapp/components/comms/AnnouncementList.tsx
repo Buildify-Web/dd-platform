@@ -19,9 +19,11 @@ export async function AnnouncementList({ portal }: { portal: "admin" | "staff" }
         title={portal === "admin" ? "Announcements" : "Class notices"}
         crumb={portal === "admin" ? "Communication / Announcements" : "Communication"}
         actions={
-          <Link href={newHref} className={btn.dark}>
-            {portal === "admin" ? "New announcement" : "Send class notice"}
-          </Link>
+          portal === "staff" ? (
+            <Link href={newHref} className={btn.dark}>
+              Send class notice
+            </Link>
+          ) : undefined
         }
       />
       {rows.length === 0 ? (

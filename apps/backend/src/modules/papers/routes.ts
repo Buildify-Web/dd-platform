@@ -10,7 +10,7 @@ import { idParam, parseBody, parseQuery, zId } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { removeFile } from "../../services/files";
 import { notifyAdmins, notifyParents, notifyUsers } from "../../services/notify";
-import { assertClassAccess, assertStudentAccess, classLabel, classStudentIds, classStudentsWhere, teacherOf } from "../../services/scope";
+import { assertClassAccess, assertStudentAccess, classLabel, classStudentIds, classStudentsWhere, staffClasses, teacherOf } from "../../services/scope";
 import { zClass, zGrade, zOptionalId } from "../common";
 
 const sizeLabel = (bytes: number) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
@@ -33,7 +33,11 @@ assignmentsRouter.get("/", async (req, res) => {
   const where: Prisma.AssignmentWhereInput = { deletedAt: q.deleted === "1" ? { not: null } : null };
   if (q.grade) where.grade = q.grade;
   if (q.courseId) where.courseId = q.courseId;
-  if (!a.isAdmin) where.createdById = a.id;
+  if (!a.isAdmin) {
+    // Staff see what they shared, and what the admin set for a class they teach.
+    const classes = await staffClasses(a.id);
+    where.OR = [{ createdById: a.id }, ...classes.map((c) => ({ grade: c.grade, courseId: c.courseId, subject: c.subject ?? null, studentId: null }))];
+  }
   const rows = await db().assignment.findMany({
     where,
     orderBy: { createdAt: "desc" },
