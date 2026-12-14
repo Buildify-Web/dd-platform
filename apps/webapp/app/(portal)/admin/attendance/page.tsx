@@ -1,6 +1,7 @@
 import { GRADES, gradeLabel, istDate, sessionLabel } from "@dd/shared/domain";
 import type { Metadata } from "next";
 import { AttendanceSheet, type Sheet } from "@/components/teaching/AttendanceSheet";
+import { StaffAttendanceSheet, type StaffRow } from "@/components/teaching/StaffAttendanceSheet";
 import { FilterSelect, ParamSegmented } from "@/components/ui/client";
 import { labelCls, PageHeader } from "@/components/ui/kit";
 import { api, param, qs, type SearchParams } from "@/lib/api";
@@ -19,10 +20,36 @@ export default async function AdminAttendancePage({ searchParams }: { searchPara
   const courses = meta.courses.filter((c) => c.grades.includes(grade as never));
   const courseId = courses.some((c) => c.id === param(sp.courseId)) ? param(sp.courseId) : "";
   const date = param(sp.date) || istDate();
-  const sheet = await api<Sheet>(`/v1/attendance/sheet${qs({ date, grade, courseId, session: param(sp.session) })}`);
+  const who = param(sp.who) === "staff" ? "staff" : "students";
+  // Larger Students / Staff buttons, sized here only so the other segmented controls keep their size.
+  const whoTabs = (
+    <div className="[&_button]:h-10 [&_button]:px-5 [&_button]:text-[14px]">
+      <ParamSegmented name="who" label="Who" value={who} options={[{ value: "students", label: "Students" }, { value: "staff", label: "Staff" }]} />
+    </div>
+  );
+  if (who === "staff") {
+    const st = await api<{ date: string; future: boolean; rows: StaffRow[] }>(`/v1/staff-attendance${qs({ date })}`);
+    return (
+      <>
+        <PageHeader title="Mark attendance" crumb="Academics / Attendance / Mark" note="Mark each staff member by hand for the day. Edit a saved mark to correct it." />
+        <div className="mb-4 flex flex-wrap items-end gap-3">
+          {whoTabs}
+          <div>
+            <label className={labelCls} htmlFor="att-date">
+              Date
+            </label>
+            <DateFilter id="att-date" value={st.date} max={istDate()} />
+          </div>
+        </div>
+        <StaffAttendanceSheet key={st.date} date={st.date} rows={st.rows} future={st.future} />
+      </>
+    );
+  }
+  const sheet =await api<Sheet>(`/v1/attendance/sheet${qs({ date, grade, courseId, session: param(sp.session) })}`);
 
   const filters = (
     <div className="flex flex-wrap items-end gap-3">
+        {whoTabs}
         <div>
           <label className={labelCls} htmlFor="att-date">
             Date

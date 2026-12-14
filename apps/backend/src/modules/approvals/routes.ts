@@ -10,6 +10,7 @@ import { actor, adminOnly, authenticate, requireRole } from "../../middleware/au
 import { idParam, parseBody, parseQuery } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { notifyAdmins, notifyUsers } from "../../services/notify";
+import { classLabel } from "../../services/scope";
 import { applyRows, currentRows, diffRows, storedRows, teachingCatalog, validateRows, type TeachingRow } from "../../services/teaching";
 import { decideEnrolmentChange, decideLeave, getEnrolmentChange, leaveDays } from "./enrolment";
 import { approveRegistration, getRegistration, rejectRegistration, requestMoreInfo } from "./registrations";
@@ -24,7 +25,7 @@ export const approvalsRouter = Router();
 approvalsRouter.use(adminOnly);
 
 const listQuery = z.object({
-  tab: z.enum(["students", "staff", "enrolment", "leave", "teaching"]).default("students"),
+  tab: z.enum(["students", "staff", "enrolment", "leave", "teaching", "classes"]).default("students"),
   status: z.enum(["pending", "decided"]).default("pending"),
 });
 
@@ -32,12 +33,13 @@ approvalsRouter.get("/", async (req, res) => {
   const { tab, status } = parseQuery(listQuery, req.query);
   const open = ["PENDING", "INFO_REQUESTED"] as const;
   const regStatus = status === "pending" ? { in: [...open] } : { in: ["APPROVED", "REJECTED"] as ("APPROVED" | "REJECTED")[] };
-  const [students, staff, enrolment, leave, teaching] = await Promise.all([
+  const [students, staff, enrolment, leave, teaching, classDays] = await Promise.all([
     db().registration.count({ where: { type: "STUDENT", status: { in: [...open] } } }),
     db().registration.count({ where: { type: "STAFF", status: { in: [...open] } } }),
     db().enrolmentChange.count({ where: { status: "PENDING" } }),
     db().leaveRequest.count({ where: { status: "PENDING" } }),
     db().teachingChangeRequest.count({ where: { status: "PENDING" } }),
+    db().classDayRequest.count({ where: { status: "PENDING" } }),
   ]);
   let items: unknown[] = [];
   if (tab === "students" || tab === "staff") {
@@ -101,6 +103,30 @@ approvalsRouter.get("/", async (req, res) => {
       ].join(", "),
       grade: gradeLabel(r.student.grade),
     }));
+  } else if (tab === "classes") {
+    const rows = await db().classDayRequest.findMany({
+      where: status === "pending" ? { status: "PENDING" } : { status: { in: ["APPROVED", "REJECTED"] } },
+      include: { staff: { select: { name: true } }, slot: { include: { teachingAssignment: { include: { course: { select: { name: true } } } } } } },
+      orderBy: { requestedAt: status === "pending" ? "asc" : "desc" },
+      take: 100,
+    });
+    items = rows.map((r) => {
+      const ta = r.slot.teachingAssignment;
+      return {
+        id: r.id,
+        status: r.status,
+        submittedAt: r.requestedAt,
+        name: r.staff.name,
+        detail: classLabel(ta.grade, ta.course.name, ta.subject),
+        requestKind: r.kind,
+        fromDate: ymd(r.date),
+        toDate: r.newDate ? ymd(r.newDate) : null,
+        newStart: r.newStart,
+        newEnd: r.newEnd,
+        reason: r.reason,
+        decisionNote: r.decisionNote,
+      };
+    });
   } else {
     const rows = await db().leaveRequest.findMany({
       where: status === "pending" ? { status: "PENDING" } : { status: { in: ["APPROVED", "REJECTED"] } },
@@ -122,8 +148,38 @@ approvalsRouter.get("/", async (req, res) => {
       reason: r.reason,
       decisionNote: r.decisionNote,
     }));
+    // Class-day requests (postpone, prepone, cancel) are listed together with leave.
+    const dayRows = await db().classDayRequest.findMany({
+      where: status === "pending" ? { status: "PENDING" } : { status: { in: ["APPROVED", "REJECTED"] } },
+      include: { staff: { select: { name: true } }, slot: { include: { teachingAssignment: { include: { course: { select: { name: true } } } } } } },
+      orderBy: { requestedAt: status === "pending" ? "asc" : "desc" },
+      take: 100,
+    });
+    items = [
+      ...items,
+      ...dayRows.map((r) => {
+        const ta = r.slot.teachingAssignment;
+        return {
+          id: r.id,
+          status: r.status,
+          submittedAt: r.requestedAt,
+          kind: "CLASS",
+          name: r.staff.name,
+          detail: classLabel(ta.grade, ta.course.name, ta.subject),
+          requestKind: r.kind,
+          fromDate: ymd(r.date),
+          toDate: r.newDate ? ymd(r.newDate) : null,
+          newStart: r.newStart,
+          newEnd: r.newEnd,
+          days: 0,
+          sessions: [],
+          reason: r.reason,
+          decisionNote: r.decisionNote,
+        };
+      }),
+    ];
   }
-  res.json({ counts: { students, staff, enrolment, leave, teaching }, items });
+  res.json({ counts: { students, staff, enrolment, leave: leave + classDays, teaching, classDays }, items });
 });
 
 // ── Registrations ──

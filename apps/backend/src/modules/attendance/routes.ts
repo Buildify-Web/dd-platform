@@ -9,7 +9,7 @@ import { actor, portalUser } from "../../middleware/auth";
 import { parseBody, parseQuery, zDate, zId } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { notifyParents } from "../../services/notify";
-import { assertClassAccess, classStudentsWhere, teacherOf } from "../../services/scope";
+import { attendanceTutorFor, classDayStatus, classStudentsWhere } from "../../services/scope";
 import { getSettings } from "../../services/settings";
 import { zGrade, zOptionalId } from "../common";
 
@@ -42,10 +42,10 @@ attendanceRouter.get("/sheet", async (req, res) => {
   const a = actor(req);
   const q = parseQuery(sheetQuery, req.query);
   if (!q.courseId && !a.isAdmin) throw forbidden("Choose one of your classes.");
-  if (q.courseId) await assertClassAccess(a, { grade: q.grade, courseId: q.courseId });
+  const tutor = q.courseId ? await attendanceTutorFor(a, { grade: q.grade, courseId: q.courseId }, q.date) : undefined;
   if (q.date > todayIst()) throw badRequest("Attendance can't be marked for a future date.");
   const session = await resolveSession(q.grade, q.session);
-  const where = q.courseId ? classStudentsWhere({ grade: q.grade, courseId: q.courseId }, teacherOf(a)) : { status: "ACTIVE" as const, grade: q.grade };
+  const where = q.courseId ? classStudentsWhere({ grade: q.grade, courseId: q.courseId }, tutor) : { status: "ACTIVE" as const, grade: q.grade };
   const students = await db().student.findMany({ where, orderBy: [{ rollNo: "asc" }, { name: "asc" }], select: { id: true, name: true, rollNo: true } });
   const ids = students.map((s) => s.id);
   const date = dbDate(q.date);
@@ -73,6 +73,7 @@ attendanceRouter.get("/sheet", async (req, res) => {
       leave: leave ? (leave.status === "APPROVED" ? "Approved leave" : "Leave applied") : null,
     };
   });
+  const dayStatus = q.courseId ? await classDayStatus(q.grade, q.courseId, q.date) : null;
   const count = (st: AttendanceStatus | null) => rows.filter((r) => r.status === st).length;
   res.json({
     date: q.date,
@@ -85,6 +86,7 @@ attendanceRouter.get("/sheet", async (req, res) => {
     deadline: s.attendanceDeadline,
     counts: { present: count("PRESENT"), absent: count("ABSENT"), leave: count("LEAVE"), na: count("NA"), notMarked: count(null) },
     rows,
+    dayStatus,
   });
 });
 
@@ -105,12 +107,15 @@ attendanceRouter.put("/sheet", async (req, res) => {
   const a = actor(req);
   const body = parseBody(saveBody, req.body);
   if (!body.courseId && !a.isAdmin) throw forbidden("Choose one of your classes.");
-  if (body.courseId) await assertClassAccess(a, { grade: body.grade, courseId: body.courseId });
+  const tutor = body.courseId ? await attendanceTutorFor(a, { grade: body.grade, courseId: body.courseId }, body.date) : undefined;
   if (body.date > todayIst()) throw badRequest("Attendance can't be marked for a future date.");
+  if (body.courseId && (await classDayStatus(body.grade, body.courseId, body.date))) {
+    throw badRequest("Attendance is blocked for this class on this date. It is a holiday or has been moved.");
+  }
   const session = await resolveSession(body.grade, body.session);
   if (session !== body.session) throw badRequest(`${gradeLabel(body.grade)} uses ${sessionsForGrade(body.grade).map(sessionLabel).join(" / ")} attendance.`);
 
-  const where = body.courseId ? classStudentsWhere({ grade: body.grade, courseId: body.courseId }, teacherOf(a)) : { status: "ACTIVE" as const, grade: body.grade };
+  const where = body.courseId ? classStudentsWhere({ grade: body.grade, courseId: body.courseId }, tutor) : { status: "ACTIVE" as const, grade: body.grade };
   const allowed = new Set((await db().student.findMany({ where, select: { id: true } })).map((s) => s.id));
   const entries = body.entries.filter((e) => allowed.has(e.studentId));
   if (entries.length !== body.entries.length) throw forbidden("Some students aren't in this class.");

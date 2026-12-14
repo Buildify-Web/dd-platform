@@ -3,6 +3,7 @@ import { courseClassName, gradeLabel, gradeNumber, teachingCourseIdFor, teaching
 import { db } from "../lib/db";
 import { badRequest, forbidden, notFound } from "../lib/errors";
 import type { Actor } from "../middleware/auth";
+import { dbDate, todayIst, ymd } from "../lib/dates";
 
 /**
  * Teacher scoping (scope §6.2: "Teachers see only students that match their assignments").
@@ -221,4 +222,82 @@ export async function assertStudentAccess(a: Actor, studentId: string) {
 /** Student ids of a class (active only). With `staffId`, only that teacher's assigned students. */
 export async function classStudentIds(c: Pick<ClassRef, "grade" | "courseId"> & { subject?: string }, staffId?: string) {
   return (await db().student.findMany({ where: classStudentsWhere(c, staffId), select: { id: true } })).map((s) => s.id);
+}
+
+/**
+ * The usual tutor whose class this staff member covers on `date` (a timetable cover), for a grade and course.
+ * Null when they are not covering that class that day.
+ */
+export async function coveredTutorFor(staffId: string, c: { grade: Grade; courseId: string }, date: string): Promise<string | null> {
+  const cover = await db().timetableCover.findFirst({
+    where: { staffId, date: dbDate(date), slot: { teachingAssignment: { grade: c.grade, courseId: c.courseId } } },
+    select: { slot: { select: { teachingAssignment: { select: { staffId: true } } } } },
+  });
+  return cover?.slot.teachingAssignment.staffId ?? null;
+}
+
+/**
+ * Attendance tutor for a class on a date. A teacher's own class (or an admin) uses their own id; a class they
+ * cover that day uses the usual tutor's students. Throws the usual access error when neither applies.
+ */
+export async function attendanceTutorFor(a: Actor, c: { grade: Grade; courseId: string }, date: string): Promise<string | undefined> {
+  if (a.isAdmin) {
+    await assertClassAccess(a, c);
+    return undefined;
+  }
+  const cover = await coveredTutorFor(a.id, c, date);
+  if (!cover) {
+    await assertClassAccess(a, c);
+    return a.id;
+  }
+  try {
+    await assertClassAccess(a, c);
+    return a.id;
+  } catch {
+    return cover;
+  }
+}
+
+/**
+ * An approved change to one class on one date. CANCEL is a holiday for that day; POSTPONE and PREPONE mean the class
+ * is taken on another date (the original date is blocked). Null when the class runs as timetabled.
+ */
+export async function classDayStatus(grade: Grade, courseId: string, date: string): Promise<{ kind: "HOLIDAY" } | { kind: "MOVED"; newDate: string; newStart: string; newEnd: string } | null> {
+  const r = await db().classDayRequest.findFirst({
+    where: {
+      status: "APPROVED",
+      date: dbDate(date),
+      slot: { teachingAssignment: { grade, courseId } },
+      OR: [{ kind: { in: ["POSTPONE", "PREPONE"] } }, { kind: "CANCEL", resolution: "HOLIDAY" }],
+    },
+    select: { kind: true, newDate: true, newStart: true, newEnd: true },
+    orderBy: { reviewedAt: "desc" },
+  });
+  if (!r) return null;
+  if (r.kind === "CANCEL") return { kind: "HOLIDAY" };
+  return { kind: "MOVED", newDate: r.newDate ? ymd(r.newDate) : "", newStart: r.newStart ?? "", newEnd: r.newEnd ?? "" };
+}
+
+/** Classes this staff member covers on `date`, as attendance groups (students are the usual tutor's). */
+export async function coverAttendanceGroups(staffId: string, date: string): Promise<{ grade: Grade; courseId: string; studentCount: number }[]> {
+  const covers = await db().timetableCover.findMany({
+    where: { staffId, date: dbDate(date) },
+    select: { slot: { select: { teachingAssignment: { select: { grade: true, courseId: true, staffId: true } } } } },
+  });
+  const groups = new Map<string, { grade: Grade; courseId: string; tutorId: string }>();
+  for (const c of covers) {
+    const t = c.slot.teachingAssignment;
+    groups.set(`${t.grade}.${t.courseId}`, { grade: t.grade, courseId: t.courseId, tutorId: t.staffId });
+  }
+  return Promise.all(
+    [...groups.values()].map(async (g) => ({ grade: g.grade, courseId: g.courseId, studentCount: await db().student.count({ where: classStudentsWhere({ grade: g.grade, courseId: g.courseId }, g.tutorId) }) })),
+  );
+}
+
+/** A teacher's attendance tabs for today: their own classes, plus any class they cover today. */
+export async function attendanceGroupsToday(staffId: string) {
+  const own = await teacherAttendanceGroups(staffId);
+  const seen = new Set(own.map((g) => `${g.grade}.${g.courseId}`));
+  const covered = (await coverAttendanceGroups(staffId, todayIst())).filter((g) => !seen.has(`${g.grade}.${g.courseId}`));
+  return [...own, ...covered];
 }

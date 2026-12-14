@@ -14,6 +14,8 @@ export type Sheet = {
   session: "DAY" | "MORNING" | "EVENING";
   sessions: ("DAY" | "MORNING" | "EVENING")[];
   deadline: string;
+  /** Set when this class is a holiday, or moved to another date, on this day. Marking is blocked then. */
+  dayStatus?: { kind: "HOLIDAY" } | { kind: "MOVED"; newDate: string; newStart: string; newEnd: string } | null;
   rows: { studentId: string; name: string; rollNo: number | null; status: AttendanceStatus | null; saved: boolean; source: string; leave: string | null }[];
 };
 
@@ -37,6 +39,20 @@ const fmtDeadline = (t: string) => {
  * pre-filled; anything can be changed before saving. Only changed rows are sent; changing a
  * saved mark is a correction (audited). Parents are notified when a child is marked Absent.
  */
+/** Shown instead of the sheet when the class is a holiday or has been moved on this day. */
+function DayBlocked({ day, date }: { day: NonNullable<Sheet["dayStatus"]>; date: string }) {
+  return (
+    <Card>
+      <Pill tone={day.kind === "HOLIDAY" ? "red" : "sun"}>{day.kind === "HOLIDAY" ? "Holiday" : "Moved"}</Pill>
+      <p className="mt-3 text-[14px]">
+        {day.kind === "HOLIDAY"
+          ? `This class is a holiday on ${date}. Attendance is not taken for it.`
+          : `This class has been moved from ${date} to ${day.newDate}, ${day.newStart}–${day.newEnd}. Take attendance on that date.`}
+      </p>
+    </Card>
+  );
+}
+
 export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; variant: "admin" | "staff"; filters?: React.ReactNode }) {
   const initial = useMemo(() => Object.fromEntries(sheet.rows.map((r) => [r.studentId, r.status])) as Record<string, AttendanceStatus | null>, [sheet.rows]);
   const [marks, setMarks] = useState(initial);
@@ -150,6 +166,7 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
       </>
     );
 
+  if (sheet.dayStatus) return <DayBlocked day={sheet.dayStatus} date={sheet.date} />;
   return (
     <>
       <Card pad={false}>

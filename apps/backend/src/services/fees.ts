@@ -87,6 +87,29 @@ export async function billableUnits(studentId: string, pricing: CoursePricing, t
   return Math.max(1, academic.length);
 }
 
+/** The month before, as YYYY-MM. */
+/** The month after, as YYYY-MM. Hours entered for a month are billed on this month's record. */
+export function nextMonth(month: string): string { const [y, m] = month.split("-").map(Number) as [number, number]; return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`; }
+
+export function prevMonth(month: string): string {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
+}
+
+/**
+ * Hours for a month. A one-to-one (per hour) course bills the hours entered for the PREVIOUS month, on this
+ * month's record: the admin enters a month's hours at its end, and they are billed on the next record.
+ * No hours entered for the previous month means nothing is billed. `entered` is the hours entered for this month.
+ */
+export async function monthHours(studentId: string, month: string, enrolments: { id: string; units: number; course: { pricing: CoursePricing } }[], tx: Tx = db()) {
+  const billed = prevMonth(month);
+  const rows = await tx.courseHours.findMany({ where: { month: { in: [month, billed] }, enrolment: { studentId } }, select: { enrolmentId: true, month: true, hours: true } });
+  const entered = new Map(rows.filter((r) => r.month === month).map((r) => [r.enrolmentId, r.hours]));
+  const previous = new Map(rows.filter((r) => r.month === billed).map((r) => [r.enrolmentId, r.hours]));
+  const units = new Map(enrolments.map((e) => [e.id, e.course.pricing === "PER_HOUR" ? (previous.get(e.id) ?? 0) : e.units]));
+  return { units, entered, billedMonth: billed };
+}
+
 /**
  * Sets the units of a student's per-subject and per-hour enrolments from their subjects, so the
  * charge follows the subjects the student takes. Call inside the transaction that changes them.
@@ -103,23 +126,31 @@ export async function syncEnrolmentUnits(studentId: string, tx: Tx = db()): Prom
 }
 
 /** Course charges for a student from their active enrolments. */
-async function courseCharges(studentId: string, tx: Tx) {
+async function courseCharges(studentId: string, tx: Tx, month: string = monthKey()) {
   const [student, enrolments, subjects] = await Promise.all([
     tx.student.findUniqueOrThrow({ where: { id: studentId }, select: { grade: true } }),
     tx.enrolment.findMany({ where: { studentId, endedAt: null }, include: { course: true }, orderBy: { startedAt: "asc" } }),
     studentSubjectNames(studentId, tx),
   ]);
-  return enrolments.map((e) => {
+  const { units, billedMonth } = await monthHours(studentId, month, enrolments, tx);
+  return enrolments.flatMap((e) => {
+    const u = units.get(e.id) ?? e.units;
+    // A per-hour course with no hours for the previous month bills nothing.
+    if (e.course.pricing === "PER_HOUR" && u === 0) return [];
     // PER_SUBJECT courses bill the monthly rate for each subject the student takes.
-    const line = courseLine(e.course, student.grade, e.units, subjects);
+    const line = courseLine(e.course, student.grade, u, subjects);
+    const perHour = e.course.pricing === "PER_HOUR";
+    const detail = perHour ? `${monthLabel(billedMonth)} hours: ${u} × ${formatINR(e.course.monthlyFee)}` : line.detail;
     const overridden = e.feeOverride !== null && e.feeOverride !== line.base;
-    return {
-      type: overridden ? ("OVERRIDE" as const) : ("COURSE" as const),
-      label: line.label,
-      detail: overridden ? `${formatINR(line.base)} → ${formatINR(e.feeOverride!)} override${e.overrideReason ? ` (${e.overrideReason})` : ""}` : line.detail,
-      amount: overridden ? e.feeOverride! : line.base,
-      courseId: e.course.id,
-    };
+    return [
+      {
+        type: overridden ? ("OVERRIDE" as const) : ("COURSE" as const),
+        label: line.label,
+        detail: overridden ? `${formatINR(line.base)} → ${formatINR(e.feeOverride!)} override${e.overrideReason ? ` (${e.overrideReason})` : ""}` : detail,
+        amount: overridden ? e.feeOverride! : line.base,
+        courseId: e.course.id,
+      },
+    ];
   });
 }
 
@@ -142,7 +173,7 @@ export async function recalc(recordId: string, tx: Tx = db()) {
 export async function ensureRecord(studentId: string, month: string, tx: Tx = db()) {
   const existing = await tx.feeRecord.findUnique({ where: { studentId_month: { studentId, month } } });
   if (existing) return existing;
-  const charges = await courseCharges(studentId, tx);
+  const charges = await courseCharges(studentId, tx, month);
   const totalDue = charges.reduce((s, c) => s + c.amount, 0);
   const record = await tx.feeRecord.create({
     data: {
@@ -185,3 +216,24 @@ export async function monthlyTotalFor(courseIds: string[], overrides: Map<string
 /** "Paid partially · ₹1,750" for audit chips. */
 export const statusChip = (status: FeeStatus, paid: number) =>
   status === "PAID" ? "Paid completely" : status === "PARTIAL" ? `Paid partially · ${formatINR(paid)}` : status === "NOT_ALLOCATED" ? "No fee allocated" : "Unpaid";
+
+/**
+ * Brings this month's fee charges for a course up to date after the course's fee changed. Only the current
+ * month is changed: earlier months are history and keep the fee they were billed at. Each affected record is
+ * recalculated, so the totals and status follow the new fee.
+ */
+export async function refreshCourseCharges(courseId: string, month = monthKey()) {
+  const records = await db().feeRecord.findMany({
+    where: { month, student: { enrolments: { some: { courseId, endedAt: null } } } },
+    select: { id: true, studentId: true },
+  });
+  for (const r of records) {
+    await db().$transaction(async (tx) => {
+      const charges = (await courseCharges(r.studentId, tx, month)).filter((c) => c.courseId === courseId);
+      await tx.feeCharge.deleteMany({ where: { recordId: r.id, courseId, type: { in: ["COURSE", "OVERRIDE"] } } });
+      if (charges.length) await tx.feeCharge.createMany({ data: charges.map((c) => ({ recordId: r.id, ...c })) });
+      await recalc(r.id, tx);
+    });
+  }
+  return records.length;
+}

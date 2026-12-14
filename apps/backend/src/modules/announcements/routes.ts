@@ -30,7 +30,7 @@ const filtersSchema = z
 type Filters = z.infer<typeof filtersSchema>;
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const audienceKey = z.string().regex(new RegExp(`^(ALL_PARENTS|DUES|COMPETITION|ALL_STAFF|STAFF:${UUID}|GRADE:[A-Z0-9_]+|CLASS:[A-Z0-9_]+:[0-9a-f-]{36}:[^:]{0,60})$`));
+const audienceKey = z.string().regex(new RegExp(`^(ALL_PARENTS|ONLINE_PARENTS|OFFLINE_PARENTS|DUES|COMPETITION|ALL_STAFF|STAFF:${UUID}|GRADE:[A-Z0-9_]+|CLASS:[A-Z0-9_]+:[0-9a-f-]{36}:[^:]{0,60})$`));
 
 /** Resolves audience keys to active student ids (their parents) and staff user ids. */
 async function resolveAudience(keys: string[], filters: Filters, teacherId?: string) {
@@ -39,6 +39,8 @@ async function resolveAudience(keys: string[], filters: Filters, teacherId?: str
   const staffPicks = new Set<string>();
   for (const k of keys) {
     if (k === "ALL_PARENTS") studentOr.push({});
+    else if (k === "ONLINE_PARENTS") studentOr.push({ sessionType: "ONLINE" });
+    else if (k === "OFFLINE_PARENTS") studentOr.push({ sessionType: "OFFLINE" });
     else if (k === "DUES") studentOr.push({ feeRecords: { some: { status: { in: ["UNPAID", "PARTIAL"] }, month: { lte: monthKey() } } } });
     else if (k === "COMPETITION") studentOr.push({ competitionRegs: { some: { competition: { date: { gte: new Date(`${addDays(todayIst(), -1)}T00:00:00Z`) } } } } });
     else if (k === "ALL_STAFF") staff = true;
@@ -69,6 +71,8 @@ async function audienceLabel(keys: string[]) {
   const parts: string[] = [];
   for (const k of keys) {
     if (k === "ALL_PARENTS") parts.push("All parents");
+    else if (k === "ONLINE_PARENTS") parts.push("Online parents");
+    else if (k === "OFFLINE_PARENTS") parts.push("Offline parents");
     else if (k === "DUES") parts.push("Parents with dues");
     else if (k === "COMPETITION") parts.push("Competition registrants");
     else if (k === "ALL_STAFF") parts.push("All staff");
@@ -124,6 +128,8 @@ announcementsRouter.get("/audiences", async (req, res) => {
   res.json({
     groups: [
       { key: "ALL_PARENTS", label: "All parents", count: await count("ALL_PARENTS"), kind: "all" },
+      { key: "ONLINE_PARENTS", label: "Online parents", count: await count("ONLINE_PARENTS"), kind: "online" },
+      { key: "OFFLINE_PARENTS", label: "Offline parents", count: await count("OFFLINE_PARENTS"), kind: "offline" },
       ...gradeGroups,
       { key: "DUES", label: "Parents with dues", count: await count("DUES"), kind: "dues" },
       { key: "COMPETITION", label: "Competition registrants", count: await count("COMPETITION"), kind: "competition" },

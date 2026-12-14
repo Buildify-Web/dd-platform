@@ -1,16 +1,17 @@
 "use client";
 
 import { addDays } from "@/lib/date-utils";
-import { istDate } from "@dd/shared/domain";
-import { useState } from "react";
+import { DOCUMENT_MAX_BYTES, istDate } from "@dd/shared/domain";
+import { useEffect, useState } from "react";
 import { IImage } from "@/components/portal/icons";
-import { ActionButton, Dialog, Field, useAction } from "@/components/ui/client";
+import { ActionButton, Dialog, Field, useAction, useToast } from "@/components/ui/client";
 import { btn, Card, cx, inputCls, Pill, textareaCls } from "@/components/ui/kit";
-import { createHomework, deleteHomework, reviewSubmission } from "@/lib/actions";
+import { createHomework, deleteHomework, reviewSubmission, uploadFile } from "@/lib/actions";
 import type { ClassOpt } from "@/lib/portal";
+import { UploadField, type Uploaded } from "./UploadField";
 
 export type HomeworkDetail = {
-  homework: { id: string; title: string; details: string | null; givenOn: string; dueOn: string; classLabel: string };
+  homework: { id: string; title: string; details: string | null; givenOn: string; dueOn: string; classLabel: string; attachment: { id: string; name: string } | null };
   students: {
     studentId: string;
     name: string;
@@ -97,11 +98,35 @@ export function SubmissionPanel({ student, homework }: { student: HomeworkDetail
   );
 }
 
-/** "+ Give homework" for the selected class. Parents are notified. */
+/** "+ Give homework" for the selected class. Parents are notified. A PDF, Word file or image can be attached, or a screenshot pasted. */
 export function GiveHomeworkButton({ cls }: { cls: ClassOpt }) {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ title: "", details: "", dueOn: addDays(istDate(), 2) });
+  const [file, setFile] = useState<Uploaded | null>(null);
+  const [pasting, setPasting] = useState(false);
   const [pending, run] = useAction();
+  const toast = useToast();
+  // Ctrl+V anywhere while the dialog is open attaches a copied image or file. Pasted text goes to the focused field as usual.
+  useEffect(() => {
+    if (!open) return;
+    const onPaste = async (e: ClipboardEvent) => {
+      const item = [...(e.clipboardData?.items ?? [])].find((i) => i.kind === "file");
+      const pasted = item?.getAsFile();
+      if (!pasted) return;
+      e.preventDefault();
+      if (pasted.size > DOCUMENT_MAX_BYTES) return toast("error", "That file is too large. Max 10 MB.");
+      setPasting(true);
+      const fd = new FormData();
+      fd.set("file", pasted);
+      fd.set("purpose", "HOMEWORK_ATTACHMENT");
+      const r = await uploadFile(fd);
+      setPasting(false);
+      if (r.ok) setFile(r.data);
+      else toast("error", r.error.message);
+    };
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, [open, toast]);
   return (
     <>
       <button type="button" className={btn.dark} onClick={() => setOpen(true)}>
@@ -112,9 +137,9 @@ export function GiveHomeworkButton({ cls }: { cls: ClassOpt }) {
           className="grid gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            void run(() => createHomework({ grade: cls.grade, courseId: cls.courseId, subject: cls.subject, title: f.title.trim(), details: f.details.trim(), dueOn: f.dueOn }), {
+            void run(() => createHomework({ grade: cls.grade, courseId: cls.courseId, subject: cls.subject, title: f.title.trim(), details: f.details.trim(), dueOn: f.dueOn, attachmentFileId: file?.id }), {
               success: "Homework given. Parents were notified.",
-              onOk: () => (setOpen(false), setF({ title: "", details: "", dueOn: addDays(istDate(), 2) })),
+              onOk: () => (setOpen(false), setF({ title: "", details: "", dueOn: addDays(istDate(), 2) }), setFile(null)),
             });
           }}
         >
@@ -127,11 +152,28 @@ export function GiveHomeworkButton({ cls }: { cls: ClassOpt }) {
           <Field label="Due on" required>
             {(id) => <input id={id} type="date" required min={istDate()} value={f.dueOn} onChange={(e) => setF({ ...f, dueOn: e.target.value })} className={cx(inputCls, "sm:w-52")} />}
           </Field>
+          <Field label="Attachment" hint="Optional">
+            {() => (
+              <div className="grid gap-2">
+                <UploadField
+                  purpose="HOMEWORK_ATTACHMENT"
+                  accept=".pdf,.doc,.docx,image/*"
+                  maxMb={10}
+                  compact
+                  title="Choose a PDF, Word file or image"
+                  hint="Or paste a screenshot here · max 10 MB"
+                  value={file}
+                  onChange={setFile}
+                />
+                {pasting && <p className="text-[12.5px] text-muted">Uploading the pasted screenshot…</p>}
+              </div>
+            )}
+          </Field>
           <div className="flex justify-end gap-2">
             <button type="button" className={btn.white} onClick={() => setOpen(false)}>
               Cancel
             </button>
-            <button type="submit" className={btn.dark} disabled={pending || !f.title.trim()}>
+            <button type="submit" className={btn.dark} disabled={pending || pasting || !f.title.trim()}>
               {pending && <span className="spinner" />}
               Give homework
             </button>

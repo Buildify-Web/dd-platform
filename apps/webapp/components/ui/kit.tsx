@@ -254,7 +254,7 @@ export function Pager({ page, pageSize, total, href }: { page: number; pageSize:
       {nums.map((p, i) => (
         <span key={p} className="flex items-center gap-1.5">
           {i > 0 && nums[i - 1]! < p - 1 && <span className="text-muted">…</span>}
-          <Link href={href(p)} aria-current={p === page ? "page" : undefined} className={cx(cls, p === page && "border-ink bg-ink text-white")}>
+          <Link href={href(p)} aria-current={p === page ? "page" : undefined} className={cx(cls, p === page && "!border-ink !bg-ink !text-white")}>
             {p}
           </Link>
         </span>

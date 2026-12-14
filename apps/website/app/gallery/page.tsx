@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { HeroFrame, PageHero } from "@/components/HeroFrame";
 import { Container } from "@/components/ui";
-import { galleryItems } from "@/content/gallery";
+import { getGalleryItems } from "@/lib/gallery";
 import { GalleryGrid } from "./GalleryGrid";
 
 export const metadata: Metadata = {
@@ -9,7 +9,8 @@ export const metadata: Metadata = {
   description: "Classes, competitions and celebrations at Dynamic Donalds.",
 };
 
-export default function GalleryPage() {
+export default async function GalleryPage() {
+  const galleryItems = await getGalleryItems();
   return (
     <>
       <HeroFrame>

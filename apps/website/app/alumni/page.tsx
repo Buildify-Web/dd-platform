@@ -3,20 +3,23 @@ import { HeroFrame, PageHero } from "@/components/HeroFrame";
 import { CtaBand } from "@/components/CtaBand";
 import { Container, PillButton } from "@/components/ui";
 import { Star } from "@/components/icons";
-import { alumni, testimonials } from "@/content/people";
+import { testimonials } from "@/content/people";
+import { getAlumni } from "@/lib/alumni";
 import { withReviewPhotos } from "@/lib/review-photos";
 import { site } from "@/lib/site";
 import { AlumniGrid } from "./AlumniGrid";
 import { Testimonials } from "./Testimonials";
 import { VideoFeedback } from "./VideoFeedback";
-import { videoFeedback } from "@/content/video-feedback";
+import { getFeedbackVideos } from "@/lib/feedback";
 
 export const metadata: Metadata = {
   title: "Alumni & Feedback",
   description: "Former students and parents share what learning at Dynamic Donalds meant to them.",
 };
 
-export default function AlumniPage() {
+export default async function AlumniPage() {
+  const alumni = await getAlumni();
+  const feedback = await getFeedbackVideos();
   return (
     <>
       <HeroFrame>
@@ -58,7 +61,7 @@ export default function AlumniPage() {
               Short videos from students, <strong className="font-semibold text-ink">in their own words</strong>. Tap for sound.
             </p>
           </div>
-          <VideoFeedback items={videoFeedback} />
+          {feedback.length > 0 && <VideoFeedback items={feedback} />}
         </Container>
       </section>
 

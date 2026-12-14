@@ -1,4 +1,4 @@
-import { IBook } from "@/components/portal/icons";
+import { IBook, IFileUp } from "@/components/portal/icons";
 import { Card, cx, Empty } from "@/components/ui/kit";
 import { api, param, type SearchParams } from "@/lib/api";
 import { classOptions, classQuery, getMeta, pickFromParams } from "@/lib/portal";
@@ -89,6 +89,12 @@ export async function HomeworkView({ portal, searchParams }: { portal: "admin" |
               );
             })}
           </div>
+          {detail?.homework.attachment && (
+            <a href={`/api/files/${detail.homework.attachment.id}`} target="_blank" rel="noopener noreferrer" className="mb-3 inline-flex items-center gap-2 rounded-xl border border-line bg-white px-3 py-2 text-[13.5px] hover:border-ink">
+              <IFileUp className="size-4" />
+              <span className="truncate">Attached: {detail.homework.attachment.name}</span>
+            </a>
+          )}
           {detail && (
             <div className="grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
               <Card

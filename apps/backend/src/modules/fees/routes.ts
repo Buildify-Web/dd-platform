@@ -9,7 +9,7 @@ import { parseFormat, sendTable } from "../../lib/export";
 import { actor, adminOnly } from "../../middleware/auth";
 import { idParam, parseBody, parseQuery, zDate, zId, zMonth, zPage, zSearch } from "../../middleware/validate";
 import { audit } from "../../services/audit";
-import { balanceOf, chargeAmount, courseLine, ensureMonth, ensureRecord, recalc, statusChip, studentSubjectNames } from "../../services/fees";
+import { balanceOf, chargeAmount, courseLine, ensureMonth, ensureRecord, recalc, statusChip, studentSubjectNames, monthHours } from "../../services/fees";
 import { notifyParents } from "../../services/notify";
 import { shortRef, zGrade } from "../common";
 
@@ -133,15 +133,18 @@ async function feeView(studentId: string, month: string) {
   // Course lines are named from the course and the student's grade, so older charges read the same as new ones.
   const courseById = new Map(offered.map((c) => [c.id, c]));
   const enrolled = new Set(s.enrolments.map((e) => e.courseId));
+  // Hours and units for this month: a per-hour course bills the hours entered for the month.
+  const monthly = await monthHours(studentId, month, s.enrolments);
   const enrolments = s.enrolments.map((e) => {
-    const line = courseLine(e.course, s.grade, e.units, subjects);
+    const line = courseLine(e.course, s.grade, monthly.units.get(e.id) ?? e.units, subjects);
     return {
       id: e.id,
       courseId: e.courseId,
       name: line.label,
       detail: line.detail,
       pricing: e.course.pricing,
-      units: e.units,
+      units: monthly.units.get(e.id) ?? e.units,
+      hours: monthly.entered.get(e.id) ?? null,
       standard: line.base,
       fee: e.course.monthlyFee,
       override: e.feeOverride,

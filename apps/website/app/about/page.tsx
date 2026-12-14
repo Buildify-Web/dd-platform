@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { HeroFrame } from "@/components/HeroFrame";
 import { SectionRail } from "@/components/about/SectionRail";
+import { SyllabusInfo } from "@/components/about/SyllabusInfo";
 import { CtaBand } from "@/components/CtaBand";
 import { CheckBadge, Container, PersonTile, PillButton, cx } from "@/components/ui";
 import {
@@ -35,6 +36,7 @@ import {
   missionNurture,
   stats,
   syllabi,
+  syllabusNotes,
   teachingPillars,
   values,
   vila,
@@ -493,7 +495,10 @@ function WhatWeDo() {
                   <span className="grid size-9 place-items-center rounded-full bg-sage text-brand transition-transform duration-500 group-hover:rotate-[-8deg] group-hover:scale-110">
                     <GradCap className="size-4" />
                   </span>
-                  <h3 className="relative z-10 text-lg font-semibold leading-tight text-ink [overflow-wrap:break-word] sm:text-2xl">{s}</h3>
+                  <h3 className="relative z-10 text-lg font-semibold leading-tight text-ink [overflow-wrap:break-word] sm:text-2xl">
+                    {s}
+                    {syllabusNotes[s] && <SyllabusInfo text={syllabusNotes[s]} />}
+                  </h3>
                   <span
                     aria-hidden
                     className="absolute -bottom-4 right-3 text-[4.5rem] font-medium leading-none tracking-tight text-[#efefe9] transition-[color,translate] duration-500 group-hover:-translate-y-2 group-hover:text-sun sm:text-[5.5rem]"

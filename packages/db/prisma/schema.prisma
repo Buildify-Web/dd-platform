@@ -33,6 +33,9 @@ enum AccountStatus {
 }
 
 model User {
+  staffAttendance StaffAttendance[] @relation("StaffAttendance")
+  classDayRequests ClassDayRequest[] @relation("ClassDayStaff")
+  coversTaken TimetableCover[] @relation("CoverSubstitute")
   id                    String        @id @default(uuid(7)) @db.Uuid
   /// Always stored lower-case and trimmed. Also the username.
   /// Null for a teacher who has no sign-in yet (status NO_LOGIN).
@@ -268,6 +271,17 @@ model Course {
   papers              QuestionPaper[]
   tests               Test[]
   allocations         StudentAllocation[]
+  websiteOverride     WebsiteCourseOverride?
+}
+
+/// The fee and subject text the website shows for a course. Edits made in the website content screen
+/// are stored here only, so they change the website and not the course in Academics.
+model WebsiteCourseOverride {
+  courseId      String   @id @db.Uuid
+  course        Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  monthlyFee    Int?
+  gradeSubjects Json?
+  updatedAt     DateTime @updatedAt
 }
 
 model Competition {
@@ -402,6 +416,8 @@ model Enrolment {
   /// Subjects billed on a PER_SUBJECT course (fee = monthlyFee × units). Flat courses bill 1.
   units          Int       @default(1)
 
+  courseHours    CourseHours[]
+
   @@index([studentId, endedAt])
   @@index([courseId, endedAt])
 }
@@ -497,6 +513,8 @@ model TeachingAssignment {
 
 /// One time block of a teacher's class on one weekday (IST). Times are "16:30"; 0 = Sunday … 6 = Saturday.
 model TimetableSlot {
+  classDayRequests ClassDayRequest[]
+  covers TimetableCover[]
   id                   String             @id @default(uuid(7)) @db.Uuid
   teachingAssignmentId String             @db.Uuid
   teachingAssignment   TeachingAssignment @relation(fields: [teachingAssignmentId], references: [id], onDelete: Cascade)
@@ -507,6 +525,74 @@ model TimetableSlot {
   createdAt            DateTime           @default(now())
 
   @@index([teachingAssignmentId, day])
+}
+
+/// The tutor who takes a class on one specific date instead of the usual tutor (for example, on leave).
+model TimetableCover {
+  id          String        @id @default(uuid(7)) @db.Uuid
+  slotId      String        @db.Uuid
+  slot        TimetableSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  date        DateTime      @db.Date
+  staffId     String        @db.Uuid
+  substitute  User          @relation("CoverSubstitute", fields: [staffId], references: [id], onDelete: Cascade)
+  createdById String?       @db.Uuid
+  createdAt   DateTime      @default(now())
+
+  @@unique([slotId, date])
+  @@index([staffId, date])
+}
+
+/// Staff attendance, marked by the admin by hand, one row per staff member per date.
+model StaffAttendance {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  staffId      String           @db.Uuid
+  staff        User             @relation("StaffAttendance", fields: [staffId], references: [id], onDelete: Cascade)
+  date         DateTime         @db.Date
+  status       AttendanceStatus
+  markedById   String?          @db.Uuid
+  markedByName String?          @db.VarChar(100)
+  markedAt     DateTime         @default(now())
+
+  @@unique([staffId, date])
+  @@index([date])
+}
+
+enum ClassDayResolution {
+  HOLIDAY
+  COVERED
+}
+
+enum ClassDayRequestKind {
+  POSTPONE
+  PREPONE
+  CANCEL
+}
+
+/// A tutor asks to move or cancel one class on one date. Approved CANCEL = holiday for that class that day.
+/// Approved POSTPONE / PREPONE = the class is taken on newDate, newStart–newEnd instead (the original date is blocked).
+model ClassDayRequest {
+  id           String              @id @default(uuid(7)) @db.Uuid
+  kind         ClassDayRequestKind
+  staffId      String              @db.Uuid
+  staff        User                @relation("ClassDayStaff", fields: [staffId], references: [id], onDelete: Cascade)
+  slotId       String              @db.Uuid
+  slot         TimetableSlot       @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  /// The class's own date.
+  date         DateTime            @db.Date
+  newDate      DateTime?           @db.Date
+  newStart     String?             @db.VarChar(5)
+  newEnd       String?             @db.VarChar(5)
+  reason       String              @db.VarChar(500)
+  status       RequestStatus       @default(PENDING)
+  requestedAt  DateTime            @default(now())
+  reviewedAt   DateTime?
+  reviewedById String?             @db.Uuid
+  decisionNote String?             @db.VarChar(500)
+  /// How a cancel request was answered: HOLIDAY (class cancelled) or COVERED (an alternative tutor takes it).
+  resolution   ClassDayResolution?
+
+  @@index([status, date])
+  @@index([staffId, date])
 }
 
 enum LeaveFor {
@@ -608,6 +694,7 @@ model Homework {
   subject     String               @default("") @db.VarChar(60)
   title       String               @db.VarChar(120)
   details     String?              @db.VarChar(500)
+  attachmentFileId String?         @db.Uuid
   givenOn     DateTime             @db.Date
   dueOn       DateTime             @db.Date
   createdById String?              @db.Uuid
@@ -1134,6 +1221,7 @@ enum FilePurpose {
   SCHOOL_ID_CARD
   STUDENT_PHOTO
   HOMEWORK
+  HOMEWORK_ATTACHMENT
   ASSIGNMENT
   QUESTION_PAPER
   PAYMENT_PROOF
@@ -1217,4 +1305,121 @@ model Counter {
 model JobRun {
   key   String   @id @db.VarChar(120)
   ranAt DateTime @default(now())
+}
+
+/// A tutor shown on the website's Tutors page. Managed in Website content → Tutors. Changes here show on
+/// the website only; they never change Staff or any course.
+model WebsiteTutor {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  name        String   @db.VarChar(100)
+  headline    String   @db.VarChar(200)
+  tags        String[] @default([])
+  teaches     Json?
+  path        Json
+  photoId     String?  @db.Uuid
+  photo       WebsitePhoto? @relation(fields: [photoId], references: [id], onDelete: SetNull)
+  sortOrder   Int      @default(0)
+  published   Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+/// A photo for the website only (tutors). Stored in its own table; the file itself is kept on disk.
+model WebsitePhoto {
+  id           String        @id @default(uuid(7)) @db.Uuid
+  originalName String        @db.VarChar(200)
+  mimeType     String        @db.VarChar(100)
+  size         Int
+  storageKey   String        @unique @db.VarChar(200)
+  createdAt    DateTime      @default(now())
+  tutors       WebsiteTutor[]
+  achievements WebsiteAchievement[]
+  alumni       WebsiteAlumnus[]
+  galleryItems WebsiteGalleryItem[]
+}
+
+/// An olympiad achievement card shown on the website's Achievements page. Managed in Website content →
+/// Achievements. Stored only for the website; it never changes students, courses or fees.
+model WebsiteAchievement {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  category  String   @db.VarChar(60)
+  award     String   @db.VarChar(120)
+  student   String   @db.VarChar(100)
+  grade     String   @db.VarChar(20)
+  year      Int
+  photoId   String?  @db.Uuid
+  photo     WebsitePhoto? @relation(fields: [photoId], references: [id], onDelete: SetNull)
+  sortOrder Int      @default(0)
+  published Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// A former student shown on the website's Alumni page. Managed in Website content → Alumni. Website-only.
+model WebsiteAlumnus {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String   @db.VarChar(100)
+  headline  String   @db.VarChar(200)
+  tags      String[] @default([])
+  path      Json
+  photoId   String?  @db.Uuid
+  photo     WebsitePhoto? @relation(fields: [photoId], references: [id], onDelete: SetNull)
+  sortOrder Int      @default(0)
+  published Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// A video file for the website (student feedback), stored on disk. Website-only.
+model WebsiteVideo {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  originalName String   @db.VarChar(200)
+  mimeType     String   @db.VarChar(100)
+  size         Int
+  storageKey   String   @unique @db.VarChar(200)
+  createdAt    DateTime @default(now())
+  feedback     WebsiteFeedbackVideo[]
+}
+
+/// A student feedback entry shown on the website's Alumni page ("Hear it from our students"). Website-only.
+model WebsiteFeedbackVideo {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  student   String   @db.VarChar(100)
+  headline  String   @db.VarChar(200)
+  points    String[] @default([])
+  rating    Int      @default(5)
+  videoId   String?  @db.Uuid
+  video     WebsiteVideo? @relation(fields: [videoId], references: [id], onDelete: SetNull)
+  sortOrder Int      @default(0)
+  published Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// A photo in the website's gallery ("Gallery test" screen). Website-only.
+model WebsiteGalleryItem {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  caption   String   @db.VarChar(200)
+  album     String   @db.VarChar(40)
+  photoId   String   @db.Uuid
+  photo     WebsitePhoto @relation(fields: [photoId], references: [id], onDelete: Cascade)
+  width     Int
+  height    Int
+  sortOrder Int      @default(0)
+  featured  Boolean  @default(false)
+  published Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Hours attended in one month on a one-to-one (per hour) course, entered by the admin. Each month is separate.
+model CourseHours {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  enrolmentId  String   @db.Uuid
+  enrolment    Enrolment @relation(fields: [enrolmentId], references: [id], onDelete: Cascade)
+  month        String   @db.VarChar(7)
+  hours        Int
+  updatedAt    DateTime @updatedAt
+
+  @@unique([enrolmentId, month])
 }

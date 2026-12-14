@@ -184,6 +184,40 @@ coursesRouter.post("/:id/archive", async (req, res) => {
 });
 
 /**
+ * The website's own fee and subjects for a course (Website content → Courses). Stored apart from the
+ * course, so it changes the website only and never the course in Academics.
+ */
+coursesRouter.put("/:id/website", async (req, res) => {
+  const id = idParam(req.params.id, "That course");
+  const body = parseBody(
+    z
+      .object({
+        monthlyFee: z.number().int().min(0).max(1000000).optional(),
+        grade: z.string().max(20).optional(),
+        subjects: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+      })
+      .strict(),
+    req.body,
+  );
+  const c = await db().course.findUnique({ where: { id }, select: { name: true, grades: true, gradeSubjects: true, websiteOverride: { select: { gradeSubjects: true } } } });
+  if (!c) throw notFound("That course");
+  let gradeSubjects: Record<string, string[]> | undefined;
+  if (body.grade !== undefined && body.subjects !== undefined) {
+    if (!c.grades.includes(body.grade as Grade)) throw badRequest("This course isn't offered for that grade.", { grade: "Choose a grade the course is offered for." });
+    const base = (c.websiteOverride?.gradeSubjects ?? c.gradeSubjects) as Record<string, string[]>;
+    gradeSubjects = { ...base, [body.grade]: body.subjects };
+  }
+  if (body.monthlyFee === undefined && gradeSubjects === undefined) throw badRequest("Nothing to save.");
+  await db().websiteCourseOverride.upsert({
+    where: { courseId: id },
+    create: { courseId: id, monthlyFee: body.monthlyFee ?? null, gradeSubjects },
+    update: { ...(body.monthlyFee !== undefined ? { monthlyFee: body.monthlyFee } : {}), ...(gradeSubjects ? { gradeSubjects } : {}) },
+  });
+  await audit(req, { area: "COURSES", action: "course.website", summary: `changed the website's ${body.monthlyFee !== undefined ? "fee" : "subjects"} for ${c.name}`, entityType: "Course", entityId: id });
+  res.json({ ok: true });
+});
+
+/**
  * The active students of one grade who take one subject (from their subject list), with the teacher
  * for that subject, the courses they are enrolled in, and the parent's contact. The Courses page links
  * each grade's subjects here.
@@ -520,10 +554,33 @@ competitionsRouter.delete("/:id", async (req, res) => {
 export const publicCoursesRouter = Router();
 
 publicCoursesRouter.get("/", async (_req, res) => {
-  const rows = await db().course.findMany({
+  const found = await db().course.findMany({
     where: { archivedAt: null, published: true },
     orderBy: [{ name: "asc" }],
-    select: { id: true, name: true, category: true, grades: true, boards: true, learningMode: true, pricing: true, monthlyFee: true, isMandatory: true, subjects: true, gradeSubjects: true },
+    select: {
+      id: true,
+      name: true,
+      category: true,
+      grades: true,
+      boards: true,
+      learningMode: true,
+      pricing: true,
+      monthlyFee: true,
+      isMandatory: true,
+      subjects: true,
+      gradeSubjects: true,
+      websiteOverride: { select: { monthlyFee: true, gradeSubjects: true } },
+    },
+  });
+  // The website's own fee and subjects (set in Website content) win over the course's Academics values.
+  const rows = found.map(({ websiteOverride, ...c }) => {
+    const gradeSubjects = (websiteOverride?.gradeSubjects ?? c.gradeSubjects) as Record<string, string[]>;
+    return {
+      ...c,
+      monthlyFee: websiteOverride?.monthlyFee ?? c.monthlyFee,
+      gradeSubjects,
+      subjects: websiteOverride?.gradeSubjects ? [...new Set(Object.values(gradeSubjects).flat())] : c.subjects,
+    };
   });
   res.json({ rows });
 });

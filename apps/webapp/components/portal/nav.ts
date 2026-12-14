@@ -58,6 +58,11 @@ export const ADMIN_NAV: NavGroup[] = [
       { label: "Settings", href: "/admin/settings", icon: "gear" },
     ],
   },
+  {
+    key: "timetable",
+    label: "Time table",
+    items: [{ label: "Time table", href: "/admin/timetable", icon: "clock" }],
+  },
 ];
 
 export const STAFF_NAV: NavGroup[] = [
@@ -90,5 +95,10 @@ export const STAFF_NAV: NavGroup[] = [
       { label: "Class notices", href: "/staff/notices", icon: "megaphone" },
       { label: "Notifications", href: "/staff/notifications", icon: "bell", count: "notifications" },
     ],
+  },
+  {
+    key: "requests",
+    label: "Requests",
+    items: [{ label: "Leave request", href: "/staff/requests", icon: "clipboard" }],
   },
 ];
