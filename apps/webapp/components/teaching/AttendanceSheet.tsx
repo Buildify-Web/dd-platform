@@ -56,6 +56,8 @@ function DayBlocked({ day, date }: { day: NonNullable<Sheet["dayStatus"]>; date:
 export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; variant: "admin" | "staff"; filters?: React.ReactNode }) {
   const initial = useMemo(() => Object.fromEntries(sheet.rows.map((r) => [r.studentId, r.status])) as Record<string, AttendanceStatus | null>, [sheet.rows]);
   const [marks, setMarks] = useState(initial);
+  // Admin: a saved mark stays locked until its Edit button is pressed.
+  const [editing, setEditing] = useState<Record<string, boolean>>({});
   const [pending, run] = useAction();
   const options: AttendanceStatus[] = variant === "admin" ? ["PRESENT", "ABSENT", "LEAVE", "NA"] : ["PRESENT", "ABSENT", "LEAVE"];
 
@@ -73,7 +75,10 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
           session: sheet.session,
           entries: changed.map((r) => ({ studentId: r.studentId, status: marks[r.studentId]! })),
         }),
-      { success: (d) => `Attendance saved for ${d.saved} student${d.saved === 1 ? "" : "s"}${d.corrections ? ` (${d.corrections} correction${d.corrections > 1 ? "s" : ""} logged)` : ""}.` },
+      {
+        success: (d) => `Attendance saved for ${d.saved} student${d.saved === 1 ? "" : "s"}${d.corrections ? ` (${d.corrections} correction${d.corrections > 1 ? "s" : ""} logged)` : ""}.`,
+        onOk: () => setEditing({}),
+      },
     );
 
   const statusControl = (id: string) => (
@@ -143,7 +148,36 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
                       </td>
                       <td className="border-b border-line px-4 py-3 text-ink-soft">{r.source}</td>
                       <td className="border-b border-line px-4 py-3">{r.leave && <Pill tone={r.leave === "Approved leave" ? "cream" : "blue"}>{r.leave}</Pill>}</td>
-                      <td className="border-b border-line px-4 py-3 sm:pr-5">{statusControl(r.studentId)}</td>
+                      <td className="border-b border-line px-4 py-3 sm:pr-5">
+                        {r.saved && !editing[r.studentId] ? (
+                          <span className="flex items-center gap-2">
+                            {marks[r.studentId] ? <Pill tone={marks[r.studentId] === "PRESENT" ? "green" : marks[r.studentId] === "ABSENT" ? "red" : marks[r.studentId] === "LEAVE" ? "sun" : "cream"}>{LABEL[marks[r.studentId]!]}</Pill> : <Pill>Not marked</Pill>}
+                            <button type="button" className={btn.white} onClick={() => setEditing((e) => ({ ...e, [r.studentId]: true }))}>
+                              Edit
+                            </button>
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-2">
+                            {statusControl(r.studentId)}
+                            {r.saved ? (
+                              <button
+                                type="button"
+                                className={btn.white}
+                                onClick={() => {
+                                  setMarks((m) => ({ ...m, [r.studentId]: r.status }));
+                                  setEditing((e) => ({ ...e, [r.studentId]: false }));
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            ) : (
+                              <button type="button" className={btn.white} disabled title="Mark and save this student first">
+                                Edit
+                              </button>
+                            )}
+                          </span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

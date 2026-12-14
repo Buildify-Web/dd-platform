@@ -126,10 +126,12 @@ async function feeView(studentId: string, month: string) {
       where: { studentId_month: { studentId, month } },
       include: { charges: { orderBy: { createdAt: "asc" } }, events: { orderBy: { at: "desc" } }, reminders: true },
     }),
-    db().feeRecord.findMany({ where: { studentId }, select: { month: true, status: true }, orderBy: { month: "desc" } }),
+    db().feeRecord.findMany({ where: { studentId }, select: { month: true, status: true, totalDue: true, paid: true }, orderBy: { month: "desc" } }),
     studentSubjectNames(studentId),
     db().course.findMany({ where: { archivedAt: null, grades: { has: s.grade } }, orderBy: [{ category: "asc" }, { name: "asc" }] }),
   ]);
+  // Unpaid amounts from earlier months still owed. They are shown with this month's balance, not hidden.
+  const earlierBalance = months.filter((m) => m.month < month).reduce((n, m) => n + Math.max(0, m.totalDue - m.paid), 0);
   // Course lines are named from the course and the student's grade, so older charges read the same as new ones.
   const courseById = new Map(offered.map((c) => [c.id, c]));
   const enrolled = new Set(s.enrolments.map((e) => e.courseId));
@@ -169,6 +171,8 @@ async function feeView(studentId: string, month: string) {
           totalDue: record.totalDue,
           paid: record.paid,
           balance: balanceOf(record),
+          earlierBalance,
+          totalBalance: balanceOf(record) + earlierBalance,
           status: record.status,
           statusOverride: record.statusOverride,
           charges: record.charges.map((c) => {

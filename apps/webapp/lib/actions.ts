@@ -448,6 +448,6 @@ export async function deleteWebsiteGalleryItem(gid: string) {
 }
 
 /** Hours attended this month on a one-to-one (per hour) course. The fee record follows the hours. */
-export async function saveEnrolmentHours(sid: string, enrolmentId: string, hours: number | null) {
-  return call("PUT", `/v1/students/${id(sid)}/enrolments/${id(enrolmentId)}/hours`, { hours });
+export async function saveEnrolmentHours(sid: string, enrolmentId: string, hours: number | null, month?: string) {
+  return call("PUT", `/v1/students/${id(sid)}/enrolments/${id(enrolmentId)}/hours`, { hours, ...(month ? { month } : {}) });
 }

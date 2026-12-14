@@ -156,7 +156,7 @@ export function CourseLines({ studentId, month, enrolments, addable, currentMont
               <div className="min-w-0">
                 <p className="text-[14px] font-medium">{e.name}</p>
                 {e.detail && <p className="text-[12.5px] text-muted">{e.detail}</p>}
-                {e.pricing === "PER_HOUR" && currentMonth && e.override === null && <HoursLine key={`${e.id}-${e.hours ?? "none"}`} studentId={studentId} enrolment={e} />}
+                {e.pricing === "PER_HOUR" && e.override === null && <HoursLine key={`${month}-${e.id}-${e.hours ?? "none"}`} studentId={studentId} month={month} enrolment={e} />}
                 {e.override !== null && <p className="text-[12px] text-brand">Fee changed for this student (standard {formatINR(e.standard)})</p>}
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -304,14 +304,14 @@ export function OneTimeButton({ studentId, month }: { studentId: string; month: 
 }
 
 /** One-to-one (per hour) course on the fee record: enter, edit or delete the hours attended this month; the fee follows. */
-function HoursLine({ studentId, enrolment }: { studentId: string; enrolment: EnrolledCourse }) {
+function HoursLine({ studentId, month, enrolment }: { studentId: string; month: string; enrolment: EnrolledCourse }) {
   const saved = enrolment.hours;
   const [editing, setEditing] = useState(saved === null);
   const [hours, setHours] = useState(saved === null ? "" : String(saved));
   const [pending, run] = useAction();
   const n = hours === "" ? 0 : Number(hours);
   const save = (value: number | null, success: string) =>
-    void run(() => saveEnrolmentHours(studentId, enrolment.id, value), { success, onOk: () => setEditing(false) });
+    void run(() => saveEnrolmentHours(studentId, enrolment.id, value, month), { success, onOk: () => setEditing(false) });
 
   if (!editing && saved !== null) {
     return (
@@ -324,7 +324,7 @@ function HoursLine({ studentId, enrolment }: { studentId: string; enrolment: Enr
         </button>
         <ActionButton
           className={btn.whiteSm}
-          action={() => saveEnrolmentHours(studentId, enrolment.id, null)}
+          action={() => saveEnrolmentHours(studentId, enrolment.id, null, month)}
           success="Hours removed. The fee follows the subjects' hours again."
           confirm={{ title: "Delete these hours?", body: "The hours for this month are removed. The fee goes back to the hours on the student's subjects.", confirmLabel: "Delete", danger: true }}
         >
