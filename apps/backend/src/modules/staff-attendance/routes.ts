@@ -26,6 +26,13 @@ staffAttendanceRouter.get("/", async (req, res) => {
     db().staffAttendance.findMany({ where: { date: day } }),
     db().leaveRequest.findMany({ where: { kind: "STAFF", status: "APPROVED", fromDate: { lte: day }, toDate: { gte: day } }, select: { staffId: true } }),
   ]);
+  // Staff who teach that weekday, or cover a class on that date. Only these can be marked.
+  const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+  const [slotsToday, coversToday] = await Promise.all([
+    db().timetableSlot.findMany({ where: { day: weekday }, select: { teachingAssignment: { select: { staffId: true } } } }),
+    db().timetableCover.findMany({ where: { date: day }, select: { staffId: true } }),
+  ]);
+  const withClass = new Set([...slotsToday.map((x) => x.teachingAssignment.staffId), ...coversToday.map((c) => c.staffId)]);
   const byStaff = new Map(records.map((r) => [r.staffId, r]));
   const onLeave = new Set(leaves.flatMap((l) => (l.staffId ? [l.staffId] : [])));
   res.json({
@@ -38,6 +45,8 @@ staffAttendanceRouter.get("/", async (req, res) => {
         name: s.name,
         status: r ? r.status : null,
         suggested: !r && onLeave.has(s.id) ? "LEAVE" : null,
+        hasClass: withClass.has(s.id),
+        weekday,
         saved: !!r,
         markedByName: r?.markedByName ?? null,
         markedAt: r?.markedAt ?? null,

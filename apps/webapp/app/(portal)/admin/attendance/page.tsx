@@ -40,6 +40,12 @@ export default async function AdminAttendancePage({ searchParams }: { searchPara
             </label>
             <DateFilter id="att-date" value={st.date} max={istDate()} />
           </div>
+          <div>
+            <p className={labelCls}>Day</p>
+            <span className="inline-flex h-10 items-center rounded-full bg-ok-tint px-4 text-[13.5px] font-medium text-brand-deep">
+              {new Intl.DateTimeFormat("en-IN", { weekday: "long", timeZone: "UTC" }).format(new Date(`${st.date}T00:00:00Z`))}
+            </span>
+          </div>
         </div>
         <StaffAttendanceSheet key={st.date} date={st.date} rows={st.rows} future={st.future} />
       </>

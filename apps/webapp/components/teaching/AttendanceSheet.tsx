@@ -59,7 +59,7 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
   // Admin: a saved mark stays locked until its Edit button is pressed.
   const [editing, setEditing] = useState<Record<string, boolean>>({});
   const [pending, run] = useAction();
-  const options: AttendanceStatus[] = variant === "admin" ? ["PRESENT", "ABSENT", "LEAVE", "NA"] : ["PRESENT", "ABSENT", "LEAVE"];
+  const options: AttendanceStatus[] = ["PRESENT", "ABSENT"];
 
   const count = (s: AttendanceStatus | null) => Object.values(marks).filter((v) => v === s).length;
   const changed = sheet.rows.filter((r) => marks[r.studentId] && (marks[r.studentId] !== r.status || !r.saved));
@@ -151,7 +151,9 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
                       <td className="border-b border-line px-4 py-3 sm:pr-5">
                         {r.saved && !editing[r.studentId] ? (
                           <span className="flex items-center gap-2">
-                            {marks[r.studentId] ? <Pill tone={marks[r.studentId] === "PRESENT" ? "green" : marks[r.studentId] === "ABSENT" ? "red" : marks[r.studentId] === "LEAVE" ? "sun" : "cream"}>{LABEL[marks[r.studentId]!]}</Pill> : <Pill>Not marked</Pill>}
+                            <div inert className="opacity-60">
+                              {statusControl(r.studentId)}
+                            </div>
                             <button type="button" className={btn.white} onClick={() => setEditing((e) => ({ ...e, [r.studentId]: true }))}>
                               Edit
                             </button>
