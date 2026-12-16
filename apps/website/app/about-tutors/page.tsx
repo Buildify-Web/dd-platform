@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { HeroFrame, PageHero } from "@/components/HeroFrame";
 import { CtaBand } from "@/components/CtaBand";
 import { Container, PillButton } from "@/components/ui";
-import { tutors } from "@/content/people";
+import { getTutors } from "@/lib/tutors";
 import { TutorGrid } from "./TutorGrid";
 import { site } from "@/lib/site";
 
@@ -18,7 +18,8 @@ const approach = [
   { title: "Competition coaching", desc: "Prep for Maths and Science Olympiads and Spell Bee." },
 ];
 
-export default function TutorsPage() {
+export default async function TutorsPage() {
+  const tutors = await getTutors();
   return (
     <>
       <HeroFrame>

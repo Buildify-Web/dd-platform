@@ -20,6 +20,7 @@ const RULES: Record<FilePurpose, { kinds: Kind[]; max: number }> = {
   SCHOOL_ID_CARD: { kinds: ["image", "pdf"], max: ATTACHMENT_MAX_BYTES },
   STUDENT_PHOTO: { kinds: ["image"], max: PHOTO_MAX_BYTES },
   HOMEWORK: { kinds: ["image"], max: PHOTO_MAX_BYTES },
+  HOMEWORK_ATTACHMENT: { kinds: ["image", "pdf", "doc"], max: DOCUMENT_MAX_BYTES },
   PAYMENT_PROOF: { kinds: ["image", "pdf"], max: ATTACHMENT_MAX_BYTES },
   ANNOUNCEMENT: { kinds: ["image", "pdf"], max: ATTACHMENT_MAX_BYTES },
   ASSIGNMENT: { kinds: ["image", "pdf", "doc"], max: DOCUMENT_MAX_BYTES },

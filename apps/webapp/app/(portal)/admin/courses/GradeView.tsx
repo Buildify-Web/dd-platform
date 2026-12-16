@@ -1,28 +1,38 @@
 import { type Grade, gradeLabel, olympiadSubjectsOfGrade } from "@dd/shared/domain";
 import Link from "next/link";
 import { cx } from "@/components/ui/kit";
+import { CourseEditButton, type CourseRow } from "./CourseForm";
 import type { GradeCard, GradeLine } from "./courseGrades";
 
 const sectionLabel = "text-[11px] font-medium uppercase tracking-[0.12em] text-muted";
 
 /** A fee line that opens its course. */
-function FeeRow({ line, grade }: { line: GradeLine; grade: Grade }) {
+function FeeRow({ line, grade, course }: { line: GradeLine; grade: Grade; course?: CourseRow }) {
   return (
-    <Link href={`/admin/courses/${line.id}?grade=${grade}`} className="group flex items-start justify-between gap-3 py-3">
-      <span className="min-w-0">
-        <span className="block text-[13.5px] text-ink group-hover:text-brand group-hover:underline">{line.title}</span>
-        <span className="block text-[12px] text-muted">{line.note}</span>
-      </span>
-      <span className="shrink-0 whitespace-nowrap text-right text-[13.5px] font-medium tabular-nums text-ink">{line.amount}</span>
-    </Link>
+    <div className="flex items-start gap-3 py-3">
+      <Link href={`/admin/courses/${line.id}?grade=${grade}`} className="group flex min-w-0 flex-1 items-start justify-between gap-3">
+        <span className="min-w-0">
+          <span className="block text-[13.5px] text-ink group-hover:text-brand group-hover:underline">{line.title}</span>
+          <span className="block text-[12px] text-muted">{line.note}</span>
+        </span>
+        <span className="shrink-0 whitespace-nowrap text-right text-[13.5px] font-medium tabular-nums text-ink">{line.amount}</span>
+      </Link>
+      {course && (
+        <div className="shrink-0 pt-0.5">
+          <CourseEditButton course={course} />
+        </div>
+      )}
+    </div>
   );
 }
 
 /**
  * The Courses page by grade. Each grade card has three clear parts: its subjects, its tuition fees,
  * and the Olympiad & Spell Bee course, which is a separate course and is shown on its own.
+ * Every course line has Edit, Archive and Delete.
  */
-export function GradeView({ cards }: { cards: GradeCard[] }) {
+export function GradeView({ cards, rows = [] }: { cards: GradeCard[]; rows?: CourseRow[] }) {
+  const byId = new Map(rows.map((r) => [r.id, r]));
   return (
     <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
       {cards.map((card) => {
@@ -60,7 +70,7 @@ export function GradeView({ cards }: { cards: GradeCard[] }) {
                 <ul className="mt-1 divide-y divide-line">
                   {card.tuition.map((l) => (
                     <li key={l.id}>
-                      <FeeRow line={l} grade={card.grade} />
+                      <FeeRow line={l} grade={card.grade} course={byId.get(l.id)} />
                     </li>
                   ))}
                 </ul>
@@ -74,16 +84,23 @@ export function GradeView({ cards }: { cards: GradeCard[] }) {
             {card.olympiad && (
               <section className="mt-4 rounded-xl border border-brand/25 bg-sage/40 px-4 py-3">
                 <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-brand">Separate course</p>
-                <Link href={`/admin/courses/${card.olympiad.id}?grade=${card.grade}`} className="group mt-1 flex items-start justify-between gap-3">
-                  <span className="min-w-0">
-                    <span className="block text-[13.5px] font-medium text-ink group-hover:text-brand group-hover:underline">Olympiad &amp; Spell Bee</span>
-                    <span className="block text-[12px] text-muted">{card.olympiad.note}</span>
-                    {olympiadSubjectsOfGrade(card.grade).length > 0 && (
-                      <span className="mt-1 block text-[12px] text-ink-soft">{olympiadSubjectsOfGrade(card.grade).join(" · ")}</span>
-                    )}
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap text-right text-[13.5px] font-medium tabular-nums text-ink">{card.olympiad.amount}</span>
-                </Link>
+                <div className="mt-1 flex items-start gap-3">
+                  <Link href={`/admin/courses/${card.olympiad.id}?grade=${card.grade}`} className="group flex min-w-0 flex-1 items-start justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="block text-[13.5px] font-medium text-ink group-hover:text-brand group-hover:underline">Olympiad &amp; Spell Bee</span>
+                      <span className="block text-[12px] text-muted">{card.olympiad.note}</span>
+                      {olympiadSubjectsOfGrade(card.grade).length > 0 && (
+                        <span className="mt-1 block text-[12px] text-ink-soft">{olympiadSubjectsOfGrade(card.grade).join(" · ")}</span>
+                      )}
+                    </span>
+                    <span className="shrink-0 whitespace-nowrap text-right text-[13.5px] font-medium tabular-nums text-ink">{card.olympiad.amount}</span>
+                  </Link>
+                  {byId.get(card.olympiad.id) && (
+                    <div className="shrink-0 pt-0.5">
+                      <CourseEditButton course={byId.get(card.olympiad.id)!} />
+                    </div>
+                  )}
+                </div>
               </section>
             )}
 

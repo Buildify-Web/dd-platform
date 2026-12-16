@@ -13,7 +13,9 @@ import { approvalsRouter, myLeaveRouter, publicRegistrationsRouter } from "./mod
 import { websiteIntakeRouter } from "./modules/approvals/website-intake";
 import { studentLeaveRouter } from "./modules/leave/student-leave";
 import { myTeachingRouter } from "./modules/teaching/routes";
-import { myTimetableRouter } from "./modules/timetable/routes";
+import { myTimetableRouter, timetableAdminRouter } from "./modules/timetable/routes";
+import { classDayAdminRouter, classDayMineRouter } from "./modules/class-days/routes";
+import { staffAttendanceRouter } from "./modules/staff-attendance/routes";
 import { attendanceRouter } from "./modules/attendance/routes";
 import { authRouter } from "./modules/auth/routes";
 import { contentRouter, enquiryIntakeRouter, publicContentRouter } from "./modules/content/routes";
@@ -96,6 +98,10 @@ export function createApp() {
 app.use("/v1/leave/students", studentLeaveRouter);
   app.use("/v1/me/teaching", myTeachingRouter);
   app.use("/v1/me/timetable", myTimetableRouter);
+  app.use("/v1/timetable", timetableAdminRouter);
+  app.use("/v1/me/class-days", classDayMineRouter);
+  app.use("/v1/class-days", classDayAdminRouter);
+  app.use("/v1/staff-attendance", staffAttendanceRouter);
   app.use("/v1/students", studentsRouter);
   app.use("/v1/staff", staffRouter);
   app.use("/v1/parent", parentRouter);

@@ -6,10 +6,10 @@ import { deliver } from "../modules/announcements/routes";
 import { checkDevices } from "../modules/rfid/routes";
 import { sendEmail } from "../services/email";
 import { noticeEmail } from "../services/email/templates";
-import { balanceOf, ensureMonth } from "../services/fees";
+import { balanceOf, ensureMonth, prevMonth } from "../services/fees";
 import { notifyAdmins, notifyParents, notifyUsers } from "../services/notify";
 import { classMarkedOn } from "../services/attendance";
-import { classStudentsWhere, staffClasses } from "../services/scope";
+import { classDayStatus, classStudentsWhere, staffClasses } from "../services/scope";
 import { getSettings } from "../services/settings";
 
 /**
@@ -96,6 +96,37 @@ async function feeReminders() {
   });
 }
 
+/**
+ * On the 1st, after 09:00: the previous month's hours fee (billed on this month's record) goes to the parents
+ * of one-to-one (per hour) students. Only the amount is sent.
+ */
+async function lastMonthFees() {
+  const s = await getSettings();
+  if (!s.feeReminders) return;
+  if (todayIst().slice(8) !== "01" || !at("09:00")) return;
+  const month = monthKey();
+  const prev = prevMonth(month);
+  await once(`last-month-fees:${prev}`, async () => {
+    await ensureMonth(month);
+    const hourlyIds = new Set((await db().course.findMany({ where: { pricing: "PER_HOUR" }, select: { id: true } })).map((c) => c.id));
+    const records = await db().feeRecord.findMany({
+      where: { month, student: { status: "ACTIVE", feeRemindersEnabled: true } },
+      include: { student: true, charges: true },
+    });
+    let sent = 0;
+    const lines: string[] = [];
+    for (const r of records) {
+      const hours = r.charges.filter((c) => (c.type === "COURSE" || c.type === "OVERRIDE") && c.courseId !== null && hourlyIds.has(c.courseId));
+      const amount = hours.reduce((n, c) => n + c.amount, 0);
+      if (amount <= 0) continue;
+      await notifyParents([r.studentId], { category: "FEES", title: `${monthLabel(prev)} hours fee · ${r.student.name}`, body: `${monthLabel(prev)} hours fee: ${formatINR(amount)}.` });
+      sent++;
+      lines.push(`${r.student.name} ${formatINR(amount)}`);
+    }
+    await notifyAdmins({ category: "PAYMENTS", title: `${monthLabel(prev)} hours fees`, body: `${sent} one-to-one ${sent === 1 ? "student" : "students"} with hours fees for ${monthLabel(prev)}${sent ? `: ${lines.join("; ")}` : "."} Parents have been told.`, actionLabel: "Open", href: "/admin/reports?tab=dues" });
+  });
+}
+
 /** After each session ends: absentee summary to admin. */
 async function absenteeAlerts() {
   const s = await getSettings();
@@ -135,6 +166,8 @@ async function attendancePending() {
       for (const c of await staffClasses(u.id)) {
         // A class with a timetable is only checked on its days; one with none is checked every day.
         if (c.slots.length && !c.slots.some((s) => s.day === weekday)) continue;
+        // A holiday or a moved class is not checked on its original day.
+        if (await classDayStatus(c.grade, c.courseId, today)) continue;
         if (await classMarkedOn(c, dbDate(today))) continue;
         const label = c.label;
         missing.push(`${label} (${u.name.split(" ")[0]})`);
@@ -186,7 +219,7 @@ async function dailyCleanup() {
 }
 
 async function tick() {
-  for (const job of [sendScheduled, feeReminders, absenteeAlerts, attendancePending, homeworkDaily, dailyCleanup, checkDevices]) {
+  for (const job of [sendScheduled, feeReminders, lastMonthFees, absenteeAlerts, attendancePending, homeworkDaily, dailyCleanup, checkDevices]) {
     try {
       await job();
     } catch (err) {

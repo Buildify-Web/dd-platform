@@ -7,6 +7,7 @@ import { Container, PillButton, cx } from "@/components/ui";
 import { ArrowUpRight, BookNote, Medal, Trophy } from "@/components/icons";
 import Link from "next/link";
 import { leadersAward, meena } from "@/content/about";
+import { getOlympiadCards } from "@/lib/achievements";
 
 export const metadata: Metadata = {
   title: "Achievements",
@@ -26,13 +27,12 @@ const highlights = [
   { cat: "Spell Bee", award: "Rank 3, National", student: "Ishaan Mehta", grade: "Grade 6", year: "2024", photo: "/images/achv-student-3.webp", bg: "bg-brand", text: "text-white", sub: "text-white/75" },
 ];
 
-const olympiad = [
-  { cat: "Maths Olympiad", award: "Gold Medal — Zonal Rank 2", student: "Team Grade 8", grade: "Grade 8", year: "2025", photo: "/images/achv-olympiad-team.webp" as string | null },
-  { cat: "Science Olympiad", award: "Rank 21, National", student: "Diya Ramesh", grade: "Grade 5", year: "2025", photo: null },
-  { cat: "Maths Olympiad", award: "Gold Medal, State", student: "Meera Sundaram", grade: "Grade 6", year: "2024", photo: "/images/achv-olympiad-winner.webp" as string | null },
-];
 
-export default function AchievementsPage() {
+
+const gradeName = (g: string) => g.replace("GRADE_", "Grade ").replace("_", " ");
+
+export default async function AchievementsPage() {
+  const olympiad = await getOlympiadCards();
   return (
     <>
       <HeroFrame>
@@ -154,16 +154,16 @@ export default function AchievementsPage() {
           <div className="mt-6 grid gap-3 md:grid-cols-3">
             {olympiad.map((o) => (
               <PhotoCard
-                key={o.student}
+                key={o.id}
                 photo={o.photo}
                 tone="sage"
                 silhouette={false}
                 watermark={<Medal className="absolute -top-2 right-6 size-36 text-[#c9dcb6]" strokeWidth={1.2} />}
                 alt={`${o.student}, ${o.award}`}
-                tags={[o.cat, o.year]}
+                tags={[o.category, String(o.year)]}
                 aspect="aspect-[16/8.5]"
                 title={o.award}
-                subtitle={`${o.student} · ${o.grade}`}
+                subtitle={`${o.student} · ${gradeName(o.grade)}`}
               />
             ))}
           </div>

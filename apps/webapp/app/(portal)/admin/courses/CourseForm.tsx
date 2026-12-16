@@ -232,15 +232,22 @@ export function CourseDialogButton() {
   );
 }
 
-export function CourseActions({ course, archived, students }: { course: CourseRow; archived: boolean; students: number }) {
+/** Edit only: opens the same course editor. Used on the website content Courses screen. */
+export function CourseEditButton({ course, label = "Edit" }: { course: CourseRow; label?: string }) {
   const [open, setOpen] = useState(false);
   return (
+    <>
+      <button type="button" className={btn.whiteSm} onClick={() => setOpen(true)}>
+        {label}
+      </button>
+      {open && <CourseDialog open={open} onClose={() => setOpen(false)} course={course} />}
+    </>
+  );
+}
+
+export function CourseActions({ course, archived, students }: { course: CourseRow; archived: boolean; students: number }) {
+  return (
     <span className="inline-flex gap-2">
-      {!archived && (
-        <button type="button" className={btn.whiteSm} onClick={() => setOpen(true)}>
-          Edit
-        </button>
-      )}
       <ActionButton
         className={btn.whiteSm}
         disabled={!archived && students > 0}
@@ -251,7 +258,6 @@ export function CourseActions({ course, archived, students }: { course: CourseRo
       >
         {archived ? "Restore" : "Archive"}
       </ActionButton>
-      {open && <CourseDialog open={open} onClose={() => setOpen(false)} course={course} />}
     </span>
   );
 }

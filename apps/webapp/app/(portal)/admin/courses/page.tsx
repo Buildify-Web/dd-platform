@@ -6,7 +6,7 @@ import { Card, Empty, PageHeader, PillTabs, Pill, Table, td, th } from "@/compon
 import { api } from "@/lib/api";
 import { gradeRange } from "@/lib/format";
 import { requireAdmin } from "@/lib/portal";
-import { CourseActions, CourseDialogButton, type CourseRow } from "./CourseForm";
+import { CourseDialogButton, CourseEditButton, type CourseRow } from "./CourseForm";
 import { GradeView } from "./GradeView";
 import { type AdminCourse, gradeCards } from "./courseGrades";
 
@@ -42,7 +42,7 @@ export default async function CoursesPage({ searchParams }: { searchParams: Prom
       </div>
 
       {mode === "grades" ? (
-        <GradeView cards={gradeCards(rows)} />
+        <GradeView cards={gradeCards(rows)} rows={rows} />
       ) : (
         <Card pad={false}>
           {rows.length === 0 ? (
@@ -99,7 +99,7 @@ export default async function CoursesPage({ searchParams }: { searchParams: Prom
                         <td className={`${td} text-right tabular-nums`}>{c.students}</td>
                         <td className={td}>{c.archived ? <Pill>Archived</Pill> : c.published ? <Pill tone="green">Published</Pill> : <Pill tone="sun">Hidden</Pill>}</td>
                         <td className={`${td} text-right`}>
-                          <CourseActions course={c} archived={c.archived} students={c.students} />
+                          <CourseEditButton course={c} />
                         </td>
                       </tr>
                     );

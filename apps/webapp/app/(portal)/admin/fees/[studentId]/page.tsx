@@ -20,6 +20,9 @@ export type FeeView = {
     totalDue: number;
     paid: number;
     balance: number;
+    /** Unpaid from earlier months, and this month's balance plus those. */
+    earlierBalance: number;
+    totalBalance: number;
     status: FeeStatus;
     statusOverride: FeeStatus | null;
     charges: { id: string; type: "COURSE" | "OVERRIDE" | "ONE_TIME" | "COMPETITION"; label: string; detail: string | null; amount: number }[];
@@ -73,7 +76,8 @@ export default async function FeeRecordPage({ params, searchParams }: { params: 
           </div>
           <div className="rounded-[18px] bg-sun px-5 py-4">
             <p className="text-[13px] text-ink/80">Remaining balance</p>
-            <p className="mt-2 text-[clamp(1.6rem,2.6vw,2rem)] leading-none font-semibold tabular-nums">{formatINR(r.balance)}</p>
+            <p className="mt-2 text-[clamp(1.6rem,2.6vw,2rem)] leading-none font-semibold tabular-nums">{formatINR(r.totalBalance)}</p>
+            <p className="mt-1.5 text-[12px] text-ink/75">This month {formatINR(r.balance)}{r.earlierBalance > 0 ? ` · earlier months ${formatINR(r.earlierBalance)}` : ""}</p>
           </div>
           <div className="rounded-[18px] border border-line bg-white px-5 py-4">
             <p className="text-[13px] text-ink-soft">Status</p>

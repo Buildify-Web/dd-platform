@@ -58,7 +58,7 @@ export async function classStudents(grade: string, courseId: string) {
   );
 }
 
-const PURPOSES = ["AVATAR", "STUDENT_PHOTO", "HOMEWORK", "ASSIGNMENT", "QUESTION_PAPER", "PAYMENT_PROOF", "ANNOUNCEMENT", "GALLERY", "ACHIEVEMENT"] as const;
+const PURPOSES = ["AVATAR", "STUDENT_PHOTO", "HOMEWORK", "HOMEWORK_ATTACHMENT", "ASSIGNMENT", "QUESTION_PAPER", "PAYMENT_PROOF", "ANNOUNCEMENT", "GALLERY", "ACHIEVEMENT"] as const;
 
 /** Uploads one file (FormData: file, purpose). Returns its id for the next action. */
 export async function uploadFile(fd: FormData): Promise<ActionResult<{ id: string; name: string; size: number; mimeType: string }>> {
@@ -98,6 +98,18 @@ export async function savePreferences(prefs: Record<string, boolean>) {
 }
 export async function revokeOtherSessions() {
   return call("POST", "/v1/profile/sessions/revoke-others");
+}
+/** Staff ask to postpone, prepone or cancel one of their classes on one date. */
+export async function createClassDayRequest(body: { kind: "POSTPONE" | "PREPONE" | "CANCEL"; slotId: string; date: string; newDate?: string; newStart?: string; newEnd?: string; reason: string }) {
+  return call<{ id: string }>("POST", "/v1/me/class-days", { ...body, slotId: id(body.slotId) });
+}
+/** Admin approves or rejects a class-day request. */
+export async function decideClassDay(rid: string, approve: boolean, note = "") {
+  return call("POST", `/v1/class-days/${id(rid)}/${approve ? "approve" : "reject"}`, approve ? {} : { note });
+}
+/** Admin marks staff attendance for a day. Saving a mark again corrects it (logged). */
+export async function saveStaffAttendance(body: { date: string; entries: { staffId: string; status: "PRESENT" | "ABSENT" | "LEAVE" }[] }) {
+  return call<{ saved: number; corrections: number }>("PUT", "/v1/staff-attendance", body);
 }
 export async function requestLeave(body: { fromDate: string; toDate: string; reason: string }) {
   return call("POST", "/v1/leave/mine", body);
@@ -221,6 +233,10 @@ export async function saveAttendance(body: { date: string; grade: string; course
 }
 export async function createHomework(body: Record<string, unknown>) {
   return call<{ id: string }>("POST", "/v1/homework", body);
+}
+/** Sets who takes one class on one date (an empty staffId goes back to the usual tutor). */
+export async function setTimetableCover(slotId: string, date: string, staffId: string) {
+  return call("PUT", "/v1/timetable/cover", { slotId: id(slotId), date, staffId });
 }
 export async function deleteHomework(hid: string) {
   return call("DELETE", `/v1/homework/${id(hid)}`);
@@ -363,4 +379,86 @@ export async function deleteEnquiry(eid: string) {
 // ── Settings ──
 export async function saveSettings(body: Record<string, unknown>) {
   return call("PUT", "/v1/settings", body);
+}
+
+/** The website's own fee and subjects for a course. Changes the website only, not the course in Academics. */
+export async function saveWebsiteCourse(cid: string, body: { monthlyFee?: number; grade?: string; subjects?: string[] }) {
+  return call("PUT", `/v1/courses/${id(cid)}/website`, body);
+}
+
+/** A tutor on the website's Tutors page. Changes the website only; Staff is not changed. */
+export async function saveTutor(tid: string | null, body: Record<string, unknown>) {
+  return tid ? call("PATCH", `/v1/content/tutors/${id(tid)}`, body) : call<{ id: string }>("POST", "/v1/content/tutors", body);
+}
+export async function deleteTutor(tid: string) {
+  return call("DELETE", `/v1/content/tutors/${id(tid)}`);
+}
+
+/** Uploads a tutor photo for the website (JPG, PNG or WebP, up to 2 MB). Stored in the website's own table. */
+export async function uploadWebsitePhoto(fd: FormData): Promise<ActionResult<{ id: string; name: string; size: number; mimeType: string }>> {
+  const file = fd.get("file");
+  if (!(file instanceof File) || !file.size) return { ok: false, error: { code: "VALIDATION_ERROR", message: "Choose a photo." } };
+  if (file.size > 2 * 1024 * 1024) return { ok: false, error: { code: "FILE_TOO_LARGE", message: "The photo is too large. Max 2 MB." } };
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return { ok: false, error: { code: AUTH_ERRORS.UNAUTHENTICATED, message: "Please sign in again." } };
+  const res = await backend<{ id: string; name: string; size: number; mimeType: string }>("/v1/content/website-photos", {
+    method: "POST",
+    token,
+    raw: { data: await file.arrayBuffer(), type: file.type, name: file.name },
+    timeoutMs: 60_000,
+  });
+  return res.ok ? { ok: true, data: res.data } : { ok: false, error: { code: res.error.code, message: res.error.message } };
+}
+
+/** An olympiad achievement card on the website's Achievements page. Changes the website only. */
+export async function saveWebsiteAchievement(aid: string | null, body: Record<string, unknown>) {
+  return aid ? call("PATCH", `/v1/content/website-achievements/${id(aid)}`, body) : call<{ id: string }>("POST", "/v1/content/website-achievements", body);
+}
+export async function deleteWebsiteAchievement(aid: string) {
+  return call("DELETE", `/v1/content/website-achievements/${id(aid)}`);
+}
+
+/** A former student on the website's Alumni page. Changes the website only. */
+export async function saveWebsiteAlumnus(aid: string | null, body: Record<string, unknown>) {
+  return aid ? call("PATCH", `/v1/content/website-alumni/${id(aid)}`, body) : call<{ id: string }>("POST", "/v1/content/website-alumni", body);
+}
+export async function deleteWebsiteAlumnus(aid: string) {
+  return call("DELETE", `/v1/content/website-alumni/${id(aid)}`);
+}
+
+/** Uploads a student feedback video (MP4, up to 10 MB). Stored in the website's own table. */
+export async function uploadWebsiteVideo(fd: FormData): Promise<ActionResult<{ id: string; name: string; size: number; mimeType: string }>> {
+  const file = fd.get("file");
+  if (!(file instanceof File) || !file.size) return { ok: false, error: { code: "VALIDATION_ERROR", message: "Choose a video." } };
+  if (file.size > 10 * 1024 * 1024) return { ok: false, error: { code: "FILE_TOO_LARGE", message: "The video is too large. Max 10 MB." } };
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return { ok: false, error: { code: AUTH_ERRORS.UNAUTHENTICATED, message: "Please sign in again." } };
+  const res = await backend<{ id: string; name: string; size: number; mimeType: string }>("/v1/content/website-videos", {
+    method: "POST",
+    token,
+    raw: { data: await file.arrayBuffer(), type: file.type, name: file.name },
+    timeoutMs: 120_000,
+  });
+  return res.ok ? { ok: true, data: res.data } : { ok: false, error: { code: res.error.code, message: res.error.message } };
+}
+
+/** A student feedback entry on the website. Changes the website only. */
+export async function saveWebsiteFeedback(fid: string | null, body: Record<string, unknown>) {
+  return fid ? call("PATCH", `/v1/content/website-feedback/${id(fid)}`, body) : call<{ id: string }>("POST", "/v1/content/website-feedback", body);
+}
+export async function deleteWebsiteFeedback(fid: string) {
+  return call("DELETE", `/v1/content/website-feedback/${id(fid)}`);
+}
+
+/** A photo in the website's gallery ("Gallery test"). Changes the website only. */
+export async function saveWebsiteGalleryItem(gid: string | null, body: Record<string, unknown>) {
+  return gid ? call("PATCH", `/v1/content/website-gallery/${id(gid)}`, body) : call<{ id: string }>("POST", "/v1/content/website-gallery", body);
+}
+export async function deleteWebsiteGalleryItem(gid: string) {
+  return call("DELETE", `/v1/content/website-gallery/${id(gid)}`);
+}
+
+/** Hours attended this month on a one-to-one (per hour) course. The fee record follows the hours. */
+export async function saveEnrolmentHours(sid: string, enrolmentId: string, hours: number | null, month?: string) {
+  return call("PUT", `/v1/students/${id(sid)}/enrolments/${id(enrolmentId)}/hours`, { hours, ...(month ? { month } : {}) });
 }

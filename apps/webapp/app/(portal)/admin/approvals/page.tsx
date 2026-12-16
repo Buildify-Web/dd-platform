@@ -21,6 +21,10 @@ type Item = {
   mobile?: string | null;
   grade?: string;
   kind?: string;
+  /** Class days: postpone / prepone / cancel. */
+  requestKind?: string;
+  newStart?: string | null;
+  newEnd?: string | null;
   fromDate?: string;
   toDate?: string;
   days?: number;
@@ -33,9 +37,13 @@ type Item = {
   transport?: boolean;
   total?: number;
 };
-type Data = { counts: { students: number; staff: number; enrolment: number; leave: number; teaching: number; competitions: number }; items: Item[] };
-type Tab = "students" | "staff" | "enrolment" | "leave" | "teaching" | "competitions";
+type Data = { counts: { students: number; staff: number; enrolment: number; leave: number; teaching: number; classDays: number; competitions: number }; items: Item[] };
+type Tab = "students" | "staff" | "enrolment" | "leave" | "teaching" | "classes" | "competitions";
 const money = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+
+/** Class days: a holiday shows one date; a postpone or prepone shows where the class moves to. */
+const classWhen = (i: Item) => (i.requestKind === "CANCEL" ? i.fromDate : `${i.fromDate} → ${i.toDate ?? ""}, ${i.newStart ?? ""}–${i.newEnd ?? ""}`);
+const classWord = (k?: string) => (k === "CANCEL" ? "Holiday" : k === "PREPONE" ? "Prepone" : "Postpone");
 
 const when = (iso: string) => {
   const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
@@ -48,7 +56,7 @@ const statusPill = (s: string) =>
 export default async function ApprovalsPage({ searchParams }: { searchParams: SearchParams }) {
   await requireAdmin("/admin/approvals");
   const sp = await searchParams;
-  const tab = (["students", "staff", "enrolment", "leave", "teaching", "competitions"].includes(param(sp.tab)) ? param(sp.tab) : "students") as Tab;
+  const tab = (["students", "staff", "enrolment", "leave", "teaching", "classes", "competitions"].includes(param(sp.tab)) ? param(sp.tab) : "students") as Tab;
   const status = param(sp.status) === "decided" ? "decided" : "pending";
   const d = await api<Data>(`/v1/approvals${qs({ tab, status })}`);
   const href = (t: string, s = status) => `/admin/approvals${qs({ tab: t, status: s === "pending" ? "" : s })}`;
@@ -83,9 +91,9 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
             <Table>
               <thead>
                 <tr>
-                  <th className={th}>{tab === "leave" ? "Who" : tab === "enrolment" || tab === "competitions" ? "Student" : tab === "teaching" ? "Teacher" : "Applicant"}</th>
-                  <th className={th}>{tab === "leave" ? "Dates" : tab === "enrolment" ? "Change" : tab === "teaching" ? "Changes" : tab === "competitions" ? "Competition" : "Details"}</th>
-                  <th className={th}>{tab === "leave" ? "Reason" : "Submitted"}</th>
+                  <th className={th}>{tab === "leave" ? "Who" : tab === "enrolment" || tab === "competitions" ? "Student" : tab === "teaching" || tab === "classes" ? "Teacher" : "Applicant"}</th>
+                  <th className={th}>{tab === "leave" ? "Dates" : tab === "enrolment" ? "Change" : tab === "teaching" ? "Changes" : tab === "classes" ? "Class" : tab === "competitions" ? "Competition" : "Details"}</th>
+                  <th className={th}>{tab === "leave" || tab === "classes" ? "Reason" : "Submitted"}</th>
                   <th className={th}>Status</th>
                   <th className={`${th} text-right`}>Open</th>
                 </tr>
@@ -94,10 +102,15 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
                 {d.items.map((i) => (
                   <tr key={i.id}>
                     <td className={td}>
-                      <Person name={i.name} sub={tab === "enrolment" || tab === "competitions" ? i.grade : tab === "leave" || tab === "teaching" ? i.detail : i.code} />
+                      <Person name={i.name} sub={tab === "enrolment" || tab === "competitions" ? i.grade : tab === "leave" || tab === "teaching" || tab === "classes" ? i.detail : i.code} />
                     </td>
                     <td className={`${td} text-ink-soft`}>
-                      {tab === "leave" ? (
+                      {i.requestKind ? (
+                        <>
+                          {classWhen(i)}
+                          <span className="block text-[12px] text-muted">{classWord(i.requestKind)}</span>
+                        </>
+                      ) : tab === "leave" ? (
                         <>
                           {i.fromDate === i.toDate ? i.fromDate : `${i.fromDate} → ${i.toDate}`}
                           <span className="block text-[12px] text-muted">
@@ -120,12 +133,12 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
                         i.detail
                       )}
                     </td>
-                    <td className={`${td} max-w-[280px] text-ink-soft`}>{tab === "leave" ? <span className="line-clamp-2">{i.reason}</span> : when(i.submittedAt)}</td>
+                    <td className={`${td} max-w-[280px] text-ink-soft`}>{tab === "leave" || tab === "classes" ? <span className="line-clamp-2">{i.reason}</span> : when(i.submittedAt)}</td>
                     <td className={td}>{statusPill(i.status)}</td>
                     <td className={`${td} text-right`}>
-                      {tab === "leave" || tab === "teaching" || tab === "competitions" ? (
+                      {tab === "leave" || tab === "teaching" || tab === "classes" || tab === "competitions" ? (
                         i.status === "PENDING" ? (
-                          tab === "leave" ? <LeaveActions id={i.id} /> : tab === "competitions" ? <CompetitionActions id={i.id} /> : <TeachingActions id={i.id} />
+                          tab === "leave" ? (i.requestKind ? <Link href={`/admin/approvals/class-day/${i.id}`} className={btn.darkSm}>View</Link> : <LeaveActions id={i.id} />) : tab === "classes" ? <Link href={`/admin/approvals/class-day/${i.id}`} className={btn.darkSm}>View</Link> : tab === "competitions" ? <CompetitionActions id={i.id} /> : <TeachingActions id={i.id} />
                         ) : (
                           <span className="text-[12px] text-muted">{i.decisionNote ?? "—"}</span>
                         )

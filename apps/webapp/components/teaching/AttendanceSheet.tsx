@@ -18,6 +18,8 @@ export type Sheet = {
   start: string;
   /** Every start time the class has on this weekday. */
   starts: string[];
+  /** Set when this class is a holiday, or moved to another date, on this day. Marking is blocked then. */
+  dayStatus?: { kind: "HOLIDAY" } | { kind: "MOVED"; newDate: string; newStart: string; newEnd: string } | null;
   rows: {
     studentId: string;
     name: string;
@@ -45,9 +47,25 @@ const asMark = (s: AttendanceStatus | null): Mark | null => (s === "PRESENT" || 
  * badge and the student can still be marked. Only changed rows are sent. Changing a saved mark is a correction
  * (audited). Parents are notified when a child is marked Absent.
  */
+/** Shown instead of the sheet when the class is a holiday or has been moved on this day. */
+function DayBlocked({ day, date }: { day: NonNullable<Sheet["dayStatus"]>; date: string }) {
+  return (
+    <Card>
+      <Pill tone={day.kind === "HOLIDAY" ? "red" : "sun"}>{day.kind === "HOLIDAY" ? "Holiday" : "Moved"}</Pill>
+      <p className="mt-3 text-[14px]">
+        {day.kind === "HOLIDAY"
+          ? `This class is a holiday on ${date}. Attendance is not taken for it.`
+          : `This class has been moved from ${date} to ${day.newDate}, ${day.newStart}–${day.newEnd}. Take attendance on that date.`}
+      </p>
+    </Card>
+  );
+}
+
 export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; variant: "admin" | "staff"; filters?: React.ReactNode }) {
   const initial = useMemo(() => Object.fromEntries(sheet.rows.map((r) => [r.studentId, asMark(r.status)])) as Record<string, Mark | null>, [sheet.rows]);
   const [marks, setMarks] = useState(initial);
+  // Admin: a saved mark stays locked until its Edit button is pressed.
+  const [editing, setEditing] = useState<Record<string, boolean>>({});
   const [pending, run] = useAction();
   const options: Mark[] = ["PRESENT", "ABSENT"];
   const leaveIds = useMemo(() => new Set(sheet.rows.filter((r) => r.leave).map((r) => r.studentId)), [sheet.rows]);
@@ -70,7 +88,10 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
           start: sheet.start,
           entries: changed.map((r) => ({ studentId: r.studentId, status: marks[r.studentId]! })),
         }),
-      { success: (d) => `Attendance saved for ${d.saved} student${d.saved === 1 ? "" : "s"}${d.corrections ? ` (${d.corrections} correction${d.corrections > 1 ? "s" : ""} logged)` : ""}.` },
+      {
+        success: (d) => `Attendance saved for ${d.saved} student${d.saved === 1 ? "" : "s"}${d.corrections ? ` (${d.corrections} correction${d.corrections > 1 ? "s" : ""} logged)` : ""}.`,
+        onOk: () => setEditing({}),
+      },
     );
 
   const statusControl = (id: string) => (
@@ -140,7 +161,38 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
                       </td>
                       <td className="border-b border-line px-4 py-3 text-ink-soft">{r.source}</td>
                       <td className="border-b border-line px-4 py-3">{r.leave && <Pill tone={r.leave === "Approved leave" ? "cream" : "blue"}>{r.leave}</Pill>}</td>
-                      <td className="border-b border-line px-4 py-3 sm:pr-5">{statusControl(r.studentId)}</td>
+                      <td className="border-b border-line px-4 py-3 sm:pr-5">
+                        {r.saved && !editing[r.studentId] ? (
+                          <span className="flex items-center gap-2">
+                            <div inert className="opacity-60">
+                              {statusControl(r.studentId)}
+                            </div>
+                            <button type="button" className={btn.white} onClick={() => setEditing((e) => ({ ...e, [r.studentId]: true }))}>
+                              Edit
+                            </button>
+                          </span>
+                        ) : (
+                          <span className="flex items-center gap-2">
+                            {statusControl(r.studentId)}
+                            {r.saved ? (
+                              <button
+                                type="button"
+                                className={btn.white}
+                                onClick={() => {
+                                  setMarks((m) => ({ ...m, [r.studentId]: asMark(r.status) }));
+                                  setEditing((e) => ({ ...e, [r.studentId]: false }));
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            ) : (
+                              <button type="button" className={btn.white} disabled title="Mark and save this student first">
+                                Edit
+                              </button>
+                            )}
+                          </span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -163,6 +215,7 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
       </>
     );
 
+  if (sheet.dayStatus) return <DayBlocked day={sheet.dayStatus} date={sheet.date} />;
   return (
     <>
       <Card pad={false}>

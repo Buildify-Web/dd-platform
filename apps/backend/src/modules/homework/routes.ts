@@ -113,11 +113,12 @@ homeworkRouter.get("/:id", async (req, res) => {
   const h = await db().homework.findUnique({ where: { id: idParam(req.params.id, "That homework") }, include: { course: true } });
   if (!h) throw notFound("That homework");
   await assertClassAccess(a, h);
+  const attachment = h.attachmentFileId ? await db().storedFile.findUnique({ where: { id: h.attachmentFileId }, select: { id: true, originalName: true } }) : null;
   const students = await db().student.findMany({ where: classStudentsWhere(h, teacherOf(a)), orderBy: [{ rollNo: "asc" }, { name: "asc" }], select: { id: true, name: true } });
   const subs = await db().homeworkSubmission.findMany({ where: { homeworkId: h.id } });
   const byStudent = new Map(subs.map((s) => [s.studentId, s]));
   res.json({
-    homework: { id: h.id, title: h.title, details: h.details, givenOn: ymd(h.givenOn), dueOn: ymd(h.dueOn), classLabel: classLabel(h.grade, h.course.name, h.subject) },
+    homework: { id: h.id, title: h.title, details: h.details, givenOn: ymd(h.givenOn), dueOn: ymd(h.dueOn), classLabel: classLabel(h.grade, h.course.name, h.subject), attachment: attachment ? { id: attachment.id, name: attachment.originalName } : null },
     students: students.map((s) => {
       const sub = byStudent.get(s.id);
       return {
@@ -133,7 +134,7 @@ homeworkRouter.get("/:id", async (req, res) => {
 });
 
 const createBody = zClass
-  .extend({ title: z.string().trim().min(1, { error: "Add a title." }).max(120), details: longTextSchema.default(""), dueOn: zDate })
+  .extend({ title: z.string().trim().min(1, { error: "Add a title." }).max(120), details: longTextSchema.default(""), dueOn: zDate, attachmentFileId: zOptionalId })
   .strict();
 
 homeworkRouter.post("/", async (req, res) => {
@@ -141,8 +142,12 @@ homeworkRouter.post("/", async (req, res) => {
   const body = parseBody(createBody, req.body);
   await assertClassAccess(a, body);
   if (body.dueOn < todayIst()) throw badRequest("The due date has already passed.", { dueOn: "Pick today or later." });
+  if (body.attachmentFileId) {
+    const f = await db().storedFile.findFirst({ where: { id: body.attachmentFileId, purpose: "HOMEWORK_ATTACHMENT", deletedAt: null } });
+    if (!f || (!a.isAdmin && f.uploadedById !== a.id)) throw badRequest("That file could not be attached.", { attachmentFileId: "Upload the file again." });
+  }
   const h = await db().homework.create({
-    data: { grade: body.grade, courseId: body.courseId, subject: body.subject, title: body.title, details: body.details || null, givenOn: dbDate(todayIst()), dueOn: dbDate(body.dueOn), createdById: a.id },
+    data: { grade: body.grade, courseId: body.courseId, subject: body.subject, title: body.title, details: body.details || null, attachmentFileId: body.attachmentFileId ?? null, givenOn: dbDate(todayIst()), dueOn: dbDate(body.dueOn), createdById: a.id },
     include: { course: true },
   });
   await notifyParents(await classStudentIds(body, teacherOf(a)), {

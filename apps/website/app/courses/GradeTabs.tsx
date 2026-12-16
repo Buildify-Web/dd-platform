@@ -44,7 +44,6 @@ export function GradeTabs({ bands, initial }: { bands: FeeBand[]; initial: FeeBa
           <p className="text-sm text-ink">
             <span className="font-medium">One-to-one</span> <span className="text-ink-soft">(any board) · charged per hour, per subject</span>
           </p>
-          <p className="text-sm font-medium text-brand">{formatINR(band.oneToOneHourly)} per hour</p>
         </div>
       )}
 
@@ -82,7 +81,15 @@ function anyLabel(count: number): string {
 }
 
 function GradeCard({ item }: { item: GradeFee }) {
-  const { tuition, subjects, olympiad } = item;
+  const { tuition, subjects, olympiad, allSubjects } = item;
+  // All Subjects totals: the per-subject fee for each board × the subjects in this grade.
+  const totals =
+    tuition?.kind === "perSubject"
+      ? {
+          CBSE: tuition.cbse === null ? null : tuition.cbse * subjects.length,
+          "STATE BOARD": tuition.stateBoard === null ? null : tuition.stateBoard * subjects.length,
+        }
+      : { CBSE: null, "STATE BOARD": null };
   const name = gradeLabel(item.grade);
   const any4 = tuition?.kind === "any4";
 
@@ -137,6 +144,24 @@ function GradeCard({ item }: { item: GradeFee }) {
           </>
         )}
 
+        {allSubjects && (
+          <div className="mt-4 rounded-xl bg-white px-5 py-5 text-center shadow-sm">
+            <p className="text-sm font-medium text-ink">All Subjects</p>
+            <div className="mt-4 grid grid-cols-2 gap-4">
+              {(["CBSE", "STATE BOARD"] as const).map((label) => {
+                const total = totals[label];
+                return (
+                  <div key={label} className="rounded-lg bg-frame px-3 py-3">
+                    <p className="text-[0.7rem] uppercase tracking-wide text-muted">{label}</p>
+                    <p className="mt-2 text-sm text-muted line-through tabular-nums">{total === null ? dash : formatINR(total)}</p>
+                    <p className="mt-1 text-base font-medium text-ink tabular-nums">{total === null ? dash : formatINR(total - 1000)}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {olympiad && (
           <div className={cx("rounded-xl bg-white px-4 py-3", tuition && "mt-4")}>
             <div className="flex items-center justify-between gap-3">
@@ -148,6 +173,7 @@ function GradeCard({ item }: { item: GradeFee }) {
             {olympiad.subjects.length > 0 && <p className="mt-1 text-xs text-muted">{olympiad.subjects.join(" · ")}</p>}
           </div>
         )}
+
       </div>
     </article>
   );

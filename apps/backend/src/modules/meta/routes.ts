@@ -5,7 +5,7 @@ import { actor, portalUser } from "../../middleware/auth";
 import { parseQuery } from "../../middleware/validate";
 import { getSettings } from "../../services/settings";
 import { zClass } from "../common";
-import { allClasses, assignedStudentsWhere, classStudentsWhere, staffClasses, teacherAttendanceGroups, teacherClasses, teacherOf, visibleStudentsWhere } from "../../services/scope";
+import { allClasses, assignedStudentsWhere, classStudentsWhere, staffClasses, attendanceGroupsToday, teacherClasses, teacherOf, visibleStudentsWhere } from "../../services/scope";
 
 /**
  * /v1/meta: data every portal page needs for its selects and the sidebar.
@@ -28,7 +28,7 @@ metaRouter.get("/", ...portalUser, async (req, res) => {
     getSettings(),
   ]);
   // A teacher's attendance tabs: the grade and course each of their students is enrolled in, with their count.
-  const attendanceClasses = a.isAdmin ? [] : await teacherAttendanceGroups(a.id);
+  const attendanceClasses = a.isAdmin ? [] : await attendanceGroupsToday(a.id);
   res.json({
     courses,
     competitions,

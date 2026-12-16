@@ -18,6 +18,8 @@ export type GradeFee = {
   subjects: string[];
   /** The separate Olympiad & Spell Bee course, when the grade has one. */
   olympiad?: { monthly: number; subjects: string[] };
+  /** A separate flat "All subjects" course, when the grade has one (a flat course in the "Other" category). */
+  allSubjects?: { monthly: number };
 };
 
 export type FeeBand = {

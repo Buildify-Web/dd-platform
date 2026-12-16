@@ -1,13 +1,16 @@
+import { Prisma } from "@dd/db";
 import { GALLERY_ALBUMS, galleryAlbumLabel, mobileSchema } from "@dd/shared/domain";
-import { Router } from "express";
+import express, { Router } from "express";
 import * as z from "zod";
 import { dbDate, shortDate, ymd } from "../../lib/dates";
 import { db } from "../../lib/db";
-import { forbidden, notFound } from "../../lib/errors";
+import { conflict, forbidden, notFound } from "../../lib/errors";
 import { adminOnly } from "../../middleware/auth";
 import { idParam, parseBody, parseQuery, zDate, zId } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { removeFile, signFileToken } from "../../services/files";
+import { deleteWebsitePhoto, saveWebsitePhoto, streamWebsitePhoto, WEBSITE_PHOTO_MAX_BYTES } from "../../services/website-photos";
+import { deleteWebsiteVideo, saveWebsiteVideo, streamWebsiteVideo, WEBSITE_VIDEO_MAX_BYTES } from "../../services/website-video";
 import { notifyAdmins } from "../../services/notify";
 
 /**
@@ -155,6 +158,283 @@ contentRouter.delete("/testimonials/:id", async (req, res) => {
   res.json({ ok: true });
 });
 
+// ── Tutors (the website's Tutors page). Changes here affect the website only. ──
+const personName = z
+  .string()
+  .trim()
+  .min(1, { error: "Add a name." })
+  .max(100)
+  .regex(/^[\p{L}. ]+$/u, { error: "Use letters, dots and spaces only." });
+const tutorBody = z
+  .object({
+    name: personName,
+    headline: z.string().trim().min(1, { error: "Add a headline." }).max(200),
+    tags: z.array(z.string().trim().min(1).max(40)).max(6).default([]),
+    teaches: z
+      .array(z.object({ group: z.string().trim().min(1).max(40), subjects: z.array(z.string().trim().min(1).max(60)).max(20) }))
+      .max(6)
+      .nullable()
+      .default(null),
+    path: z
+      .array(
+        z.object({
+          kind: z.enum(["education", "research", "work"]),
+          title: z.string().trim().min(1).max(120),
+          place: z.string().trim().max(120).nullable().optional(),
+          when: z.string().trim().max(40).nullable().optional(),
+          note: z.string().trim().max(200).nullable().optional(),
+        }),
+      )
+      .max(12)
+      .default([]),
+    photoId: z.string().uuid().nullable().optional(),
+    published: z.boolean().default(true),
+  })
+  .strict();
+
+contentRouter.get("/tutors", async (_req, res) => {
+  res.json({ rows: await db().websiteTutor.findMany({ orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }) });
+});
+contentRouter.post("/tutors", async (req, res) => {
+  const body = parseBody(tutorBody, req.body);
+  const last = await db().websiteTutor.findFirst({ orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
+  const t = await db().websiteTutor.create({
+    data: { ...body, teaches: body.teaches ?? Prisma.DbNull, path: body.path, sortOrder: (last?.sortOrder ?? 0) + 1 },
+  });
+  await audit(req, { area: "CONTENT", action: "tutor.create", summary: `added the tutor ${t.name} to the website`, entityType: "WebsiteTutor", entityId: t.id });
+  res.status(201).json({ id: t.id });
+});
+contentRouter.patch("/tutors/:id", async (req, res) => {
+  const id = idParam(req.params.id, "That tutor");
+  const body = parseBody(tutorBody.partial().strict(), req.body);
+  const before = await db().websiteTutor.findUnique({ where: { id }, select: { photoId: true } });
+  if (!before) throw notFound("That tutor");
+  const t = await db().websiteTutor.update({
+    where: { id },
+    data: {
+      ...body,
+      teaches: body.teaches === undefined ? undefined : (body.teaches ?? Prisma.DbNull),
+      photoId: body.photoId === undefined ? undefined : body.photoId,
+    },
+  });
+  // A replaced photo is removed, so no orphan files are kept.
+  if (body.photoId !== undefined && before.photoId && before.photoId !== body.photoId) await deleteWebsitePhoto(before.photoId);
+  await audit(req, { area: "CONTENT", action: "tutor.update", summary: `updated the tutor ${t.name} on the website`, entityType: "WebsiteTutor", entityId: id });
+  res.json({ ok: true });
+});
+contentRouter.delete("/tutors/:id", async (req, res) => {
+  const id = idParam(req.params.id, "That tutor");
+  const t = await db().websiteTutor.findUnique({ where: { id } });
+  if (!t) throw notFound("That tutor");
+  await db().websiteTutor.delete({ where: { id } });
+  if (t.photoId) await deleteWebsitePhoto(t.photoId);
+  await audit(req, { area: "CONTENT", action: "tutor.delete", summary: `removed the tutor ${t.name} from the website`, entityType: "WebsiteTutor", entityId: id });
+  res.json({ ok: true });
+});
+
+// Website achievements (the olympiad cards on the Achievements page). Website-only.
+const websiteAchievementBody = z
+  .object({
+    category: z.string().trim().min(1, { error: "Add the category." }).max(60),
+    award: z.string().trim().min(1, { error: "Add the award." }).max(120),
+    student: z.string().trim().min(1, { error: "Add the student or team." }).max(100),
+    grade: z.string().trim().min(1, { error: "Choose the grade." }).max(20),
+    year: z.number().int().min(2000).max(2100),
+    photoId: z.string().uuid().nullable().optional(),
+    published: z.boolean().default(true),
+  })
+  .strict();
+contentRouter.get("/website-achievements", async (_req, res) => {
+  res.json({ rows: await db().websiteAchievement.findMany({ orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }) });
+});
+contentRouter.post("/website-achievements", async (req, res) => {
+  const body = parseBody(websiteAchievementBody, req.body);
+  const last = await db().websiteAchievement.findFirst({ orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
+  const a = await db().websiteAchievement.create({ data: { ...body, photoId: body.photoId ?? null, sortOrder: (last?.sortOrder ?? 0) + 1 } });
+  await audit(req, { area: "CONTENT", action: "achievement.create", summary: `added the achievement ${a.award} (${a.student}) to the website`, entityType: "WebsiteAchievement", entityId: a.id });
+  res.status(201).json({ id: a.id });
+});
+contentRouter.patch("/website-achievements/:id", async (req, res) => {
+  const id = idParam(req.params.id, "That achievement");
+  const body = parseBody(websiteAchievementBody.partial().strict(), req.body);
+  const before = await db().websiteAchievement.findUnique({ where: { id }, select: { photoId: true } });
+  if (!before) throw notFound("That achievement");
+  const a = await db().websiteAchievement.update({ where: { id }, data: body });
+  if (body.photoId !== undefined && before.photoId && before.photoId !== body.photoId) await deleteWebsitePhoto(before.photoId);
+  await audit(req, { area: "CONTENT", action: "achievement.update", summary: `updated the achievement ${a.award} on the website`, entityType: "WebsiteAchievement", entityId: id });
+  res.json({ ok: true });
+});
+contentRouter.delete("/website-achievements/:id", async (req, res) => {
+  const id = idParam(req.params.id, "That achievement");
+  const a = await db().websiteAchievement.findUnique({ where: { id } });
+  if (!a) throw notFound("That achievement");
+  await db().websiteAchievement.delete({ where: { id } });
+  if (a.photoId) await deleteWebsitePhoto(a.photoId);
+  await audit(req, { area: "CONTENT", action: "achievement.delete", summary: `removed the achievement ${a.award} from the website`, entityType: "WebsiteAchievement", entityId: id });
+  res.json({ ok: true });
+});
+
+// Website alumni (the former students on the Alumni page). Website-only.
+const websiteAlumnusBody = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, { error: "Add a name." })
+      .max(100)
+      .regex(/^[\p{L}. ]+$/u, { error: "Use letters, dots and spaces only." }),
+    headline: z.string().trim().min(1, { error: "Add a headline." }).max(200),
+    tags: z.array(z.string().trim().min(1).max(40)).max(6).default([]),
+    path: z
+      .array(
+        z.object({
+          kind: z.enum(["education", "research", "work"]),
+          title: z.string().trim().min(1).max(120),
+          place: z.string().trim().max(120).nullable().optional(),
+          when: z.string().trim().max(40).nullable().optional(),
+          note: z.string().trim().max(200).nullable().optional(),
+        }),
+      )
+      .max(12)
+      .default([]),
+    photoId: z.string().uuid().nullable().optional(),
+    published: z.boolean().default(true),
+  })
+  .strict();
+contentRouter.get("/website-alumni", async (_req, res) => {
+  res.json({ rows: await db().websiteAlumnus.findMany({ orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }) });
+});
+contentRouter.post("/website-alumni", async (req, res) => {
+  const body = parseBody(websiteAlumnusBody, req.body);
+  const last = await db().websiteAlumnus.findFirst({ orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
+  const a = await db().websiteAlumnus.create({ data: { ...body, photoId: body.photoId ?? null, sortOrder: (last?.sortOrder ?? 0) + 1 } });
+  await audit(req, { area: "CONTENT", action: "alumni.create", summary: `added ${a.name} to the website's alumni`, entityType: "WebsiteAlumnus", entityId: a.id });
+  res.status(201).json({ id: a.id });
+});
+contentRouter.patch("/website-alumni/:id", async (req, res) => {
+  const id = idParam(req.params.id, "That alumnus");
+  const body = parseBody(websiteAlumnusBody.partial().strict(), req.body);
+  const before = await db().websiteAlumnus.findUnique({ where: { id }, select: { photoId: true } });
+  if (!before) throw notFound("That alumnus");
+  const a = await db().websiteAlumnus.update({ where: { id }, data: body });
+  if (body.photoId !== undefined && before.photoId && before.photoId !== body.photoId) await deleteWebsitePhoto(before.photoId);
+  await audit(req, { area: "CONTENT", action: "alumni.update", summary: `updated ${a.name} on the website`, entityType: "WebsiteAlumnus", entityId: id });
+  res.json({ ok: true });
+});
+contentRouter.delete("/website-alumni/:id", async (req, res) => {
+  const id = idParam(req.params.id, "That alumnus");
+  const a = await db().websiteAlumnus.findUnique({ where: { id } });
+  if (!a) throw notFound("That alumnus");
+  await db().websiteAlumnus.delete({ where: { id } });
+  if (a.photoId) await deleteWebsitePhoto(a.photoId);
+  await audit(req, { area: "CONTENT", action: "alumni.delete", summary: `removed ${a.name} from the website's alumni`, entityType: "WebsiteAlumnus", entityId: id });
+  res.json({ ok: true });
+});
+
+// Student feedback videos (the "Hear it from our students" section). Website-only.
+const feedbackBody = z
+  .object({
+    student: z
+      .string()
+      .trim()
+      .min(1, { error: "Add the student's name." })
+      .max(100)
+      .regex(/^[\p{L}. ]+$/u, { error: "Use letters, dots and spaces only." }),
+    headline: z.string().trim().min(1, { error: "Add a headline." }).max(200),
+    points: z.array(z.string().trim().min(1).max(200)).min(1, { error: "Add at least one point." }).max(4),
+    rating: z.number().int().min(1).max(5).default(5),
+    videoId: z.string().uuid().nullable().optional(),
+    published: z.boolean().default(true),
+  })
+  .strict();
+contentRouter.post("/website-videos", express.raw({ type: () => true, limit: WEBSITE_VIDEO_MAX_BYTES + 1024 }), async (req, res) => {
+  const name = decodeURIComponent(req.get("x-file-name") ?? "").slice(0, 200);
+  const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  const v = await saveWebsiteVideo(body, name);
+  res.status(201).json({ id: v.id, name: v.originalName, size: v.size, mimeType: v.mimeType });
+});
+contentRouter.get("/website-feedback", async (_req, res) => {
+  res.json({ rows: await db().websiteFeedbackVideo.findMany({ orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }) });
+});
+contentRouter.post("/website-feedback", async (req, res) => {
+  const body = parseBody(feedbackBody, req.body);
+  const last = await db().websiteFeedbackVideo.findFirst({ orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
+  const f = await db().websiteFeedbackVideo.create({ data: { ...body, videoId: body.videoId ?? null, sortOrder: (last?.sortOrder ?? 0) + 1 } });
+  await audit(req, { area: "CONTENT", action: "feedback.create", summary: `added feedback from ${f.student} to the website`, entityType: "WebsiteFeedbackVideo", entityId: f.id });
+  res.status(201).json({ id: f.id });
+});
+contentRouter.patch("/website-feedback/:id", async (req, res) => {
+  const id = idParam(req.params.id, "That feedback");
+  const body = parseBody(feedbackBody.partial().strict(), req.body);
+  const before = await db().websiteFeedbackVideo.findUnique({ where: { id }, select: { videoId: true } });
+  if (!before) throw notFound("That feedback");
+  const f = await db().websiteFeedbackVideo.update({ where: { id }, data: body });
+  if (body.videoId !== undefined && before.videoId && before.videoId !== body.videoId) await deleteWebsiteVideo(before.videoId);
+  await audit(req, { area: "CONTENT", action: "feedback.update", summary: `updated feedback from ${f.student} on the website`, entityType: "WebsiteFeedbackVideo", entityId: id });
+  res.json({ ok: true });
+});
+contentRouter.delete("/website-feedback/:id", async (req, res) => {
+  const id = idParam(req.params.id, "That feedback");
+  const f = await db().websiteFeedbackVideo.findUnique({ where: { id } });
+  if (!f) throw notFound("That feedback");
+  await db().websiteFeedbackVideo.delete({ where: { id } });
+  if (f.videoId) await deleteWebsiteVideo(f.videoId);
+  await audit(req, { area: "CONTENT", action: "feedback.delete", summary: `removed feedback from ${f.student} from the website`, entityType: "WebsiteFeedbackVideo", entityId: id });
+  res.json({ ok: true });
+});
+
+// Website gallery ("Gallery test" screen). Website-only; photos are stored in the website's photo table.
+const websiteGalleryBody = z
+  .object({
+    caption: z.string().trim().min(1, { error: "Add a caption." }).max(200),
+    album: z.string().trim().min(1).max(40),
+    photoId: z.string().uuid().optional(),
+    width: z.number().int().min(1).max(10000).optional(),
+    height: z.number().int().min(1).max(10000).optional(),
+    featured: z.boolean().optional(),
+    published: z.boolean().default(true),
+  })
+  .strict();
+contentRouter.get("/website-gallery", async (_req, res) => {
+  res.json({ rows: await db().websiteGalleryItem.findMany({ orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] }) });
+});
+contentRouter.post("/website-gallery", async (req, res) => {
+  const body = parseBody(websiteGalleryBody.extend({ photoId: z.string().uuid(), width: z.number().int().min(1).max(10000), height: z.number().int().min(1).max(10000) }), req.body);
+  const last = await db().websiteGalleryItem.findFirst({ orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
+  const g = await db().websiteGalleryItem.create({ data: { ...body, sortOrder: (last?.sortOrder ?? 0) + 1 } });
+  await audit(req, { area: "CONTENT", action: "gallery.test.create", summary: `added a photo to the website gallery test: ${g.caption}`, entityType: "WebsiteGalleryItem", entityId: g.id });
+  res.status(201).json({ id: g.id });
+});
+contentRouter.patch("/website-gallery/:id", async (req, res) => {
+  const id = idParam(req.params.id, "That photo");
+  const body = parseBody(websiteGalleryBody.partial().strict(), req.body);
+  if (body.featured === true) {
+    const featuredNow = await db().websiteGalleryItem.count({ where: { featured: true, NOT: { id } } });
+    if (featuredNow >= 10) throw conflict("Only 10 photos can be featured. Unfeature one first.");
+  }
+  const g = await db().websiteGalleryItem.update({ where: { id }, data: body }).catch(() => null);
+  if (!g) throw notFound("That photo");
+  await audit(req, { area: "CONTENT", action: "gallery.test.update", summary: `updated a website gallery test photo: ${g.caption}`, entityType: "WebsiteGalleryItem", entityId: id });
+  res.json({ ok: true });
+});
+contentRouter.delete("/website-gallery/:id", async (req, res) => {
+  const id = idParam(req.params.id, "That photo");
+  const g = await db().websiteGalleryItem.findUnique({ where: { id } });
+  if (!g) throw notFound("That photo");
+  await db().websiteGalleryItem.delete({ where: { id } });
+  await deleteWebsitePhoto(g.photoId);
+  await audit(req, { area: "CONTENT", action: "gallery.test.delete", summary: `removed a photo from the website gallery test: ${g.caption}`, entityType: "WebsiteGalleryItem", entityId: id });
+  res.json({ ok: true });
+});
+
+// Website photos: stored in their own table and on disk, never in the shared file table.
+contentRouter.post("/website-photos", express.raw({ type: () => true, limit: WEBSITE_PHOTO_MAX_BYTES + 1024 }), async (req, res) => {
+  const name = decodeURIComponent(req.get("x-file-name") ?? "").slice(0, 200);
+  const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  const p = await saveWebsitePhoto(body, name);
+  res.status(201).json({ id: p.id, name: p.originalName, size: p.size, mimeType: p.mimeType });
+});
+
 // ── Enquiries ──
 contentRouter.get("/enquiries", async (req, res) => {
   const { status } = parseQuery(z.object({ status: z.enum(["NEW", "READ", "ARCHIVED", "ALL"]).default("ALL") }), req.query);
@@ -191,6 +471,85 @@ publicContentRouter.get("/", async (_req, res) => {
     gallery: gallery.map((g) => ({ id: g.id, title: g.title, album: g.album, takenOn: g.takenOn ? ymd(g.takenOn) : null, onHomepage: g.onHomepage, image: link(g.fileId) })),
     achievements: achievements.map((a) => ({ id: a.id, title: a.title, studentName: a.studentName, detail: a.detail, year: a.year, image: link(a.fileId) })),
     testimonials: testimonials.map((t) => ({ id: t.id, author: t.author, role: t.role, quote: t.quote, rating: t.rating })),
+  });
+});
+
+/** The website's tutors, published only. The photo is served by the backend, so the website can show it. */
+publicContentRouter.get("/tutors", async (_req, res) => {
+  const rows = await db().websiteTutor.findMany({ where: { published: true }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] });
+  res.json({
+    rows: rows.map((t) => ({
+      id: t.id,
+      name: t.name,
+      headline: t.headline,
+      tags: t.tags,
+      teaches: t.teaches,
+      path: t.path,
+      photo: t.photoId ? `/v1/public/content/tutors/${t.id}/photo` : null,
+    })),
+  });
+});
+publicContentRouter.get("/tutors/:id/photo", async (req, res) => {
+  const t = await db().websiteTutor.findUnique({ where: { id: idParam(req.params.id, "That tutor") } });
+  const photo = t?.published && t.photoId ? await db().websitePhoto.findUnique({ where: { id: t.photoId } }) : null;
+  if (!photo) throw notFound("That photo");
+  streamWebsitePhoto(photo, res);
+});
+publicContentRouter.get("/photos/:id", async (req, res) => {
+  const photo = await db().websitePhoto.findUnique({ where: { id: idParam(req.params.id, "That photo") } });
+  if (!photo) throw notFound("That photo");
+  streamWebsitePhoto(photo, res);
+});
+
+/** The website's achievement cards, published only. */
+publicContentRouter.get("/website-achievements", async (_req, res) => {
+  const rows = await db().websiteAchievement.findMany({ where: { published: true }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] });
+  res.json({
+    rows: rows.map((a) => ({
+      id: a.id,
+      category: a.category,
+      award: a.award,
+      student: a.student,
+      grade: a.grade,
+      year: a.year,
+      photo: a.photoId ? `/v1/public/content/photos/${a.photoId}` : null,
+    })),
+  });
+});
+
+/** The website's alumni, published only. */
+publicContentRouter.get("/website-alumni", async (_req, res) => {
+  const rows = await db().websiteAlumnus.findMany({ where: { published: true }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] });
+  res.json({
+    rows: rows.map((a) => ({
+      id: a.id,
+      name: a.name,
+      headline: a.headline,
+      tags: a.tags,
+      path: a.path,
+      photo: a.photoId ? `/v1/public/content/photos/${a.photoId}` : null,
+    })),
+  });
+});
+
+/** The website's student feedback videos, published only. */
+publicContentRouter.get("/website-feedback", async (_req, res) => {
+  const rows = await db().websiteFeedbackVideo.findMany({ where: { published: true, videoId: { not: null } }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] });
+  res.json({
+    rows: rows.map((f) => ({ id: f.id, student: f.student, headline: f.headline, points: f.points, rating: f.rating, video: f.videoId ? `/v1/public/content/website-videos/${f.videoId}` : null })),
+  });
+});
+publicContentRouter.get("/website-videos/:id", async (req, res) => {
+  const v = await db().websiteVideo.findUnique({ where: { id: idParam(req.params.id, "That video") } });
+  if (!v) throw notFound("That video");
+  await streamWebsiteVideo(v, req, res);
+});
+
+/** The website's gallery photos, published only, in order. */
+publicContentRouter.get("/website-gallery", async (_req, res) => {
+  const rows = await db().websiteGalleryItem.findMany({ where: { published: true }, orderBy: [{ featured: "desc" }, { sortOrder: "asc" }, { createdAt: "asc" }] });
+  res.json({
+    rows: rows.map((g) => ({ id: g.id, caption: g.caption, album: g.album, width: g.width, height: g.height, photo: `/v1/public/content/photos/${g.photoId}` })),
   });
 });
 

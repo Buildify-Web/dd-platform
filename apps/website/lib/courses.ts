@@ -68,7 +68,8 @@ export async function getPublicCourses(): Promise<PublicCourse[]> {
   const backend = process.env.BACKEND_API_URL;
   if (!backend) return [];
   try {
-    const res = await fetch(new URL("/v1/public/courses", backend), { next: { revalidate: 60 }, signal: AbortSignal.timeout(8000) });
+    // No cache: an admin's course change shows on the next page load.
+    const res = await fetch(new URL("/v1/public/courses", backend), { cache: "no-store", signal: AbortSignal.timeout(8000) });
     if (!res.ok) return [];
     const body = (await res.json()) as { rows?: PublicCourse[] };
     return body.rows ?? [];
@@ -109,7 +110,11 @@ function gradeFeeFor(courses: PublicCourse[], grade: Grade): GradeFee | null {
   const olympiadRow = rows.find((c) => c.category === "OLYMPIAD");
   const olympiad = olympiadRow ? { monthly: olympiadRow.monthlyFee, subjects: olympiadRow.gradeSubjects?.[grade] ?? [] } : undefined;
 
-  const tuitionRows = rows.filter((c) => c.category !== "OLYMPIAD" && c.pricing !== "PER_HOUR");
+  // A flat "Other" course is the separate "All subjects" box, not the tuition fee.
+  const allRow = rows.find((c) => c.category === "OTHER" && c.pricing === "FLAT");
+  const allSubjects = allRow ? { monthly: allRow.monthlyFee } : undefined;
+
+  const tuitionRows = rows.filter((c) => c.category !== "OLYMPIAD" && c.category !== "OTHER" && c.pricing !== "PER_HOUR");
   const flat = tuitionRows.find((c) => c.pricing === "FLAT");
   const perSubject = tuitionRows.filter((c) => c.pricing === "PER_SUBJECT");
   const boardFee = (board: Board) => perSubject.find((c) => c.boards.length === 0 || c.boards.includes(board))?.monthlyFee ?? null;
@@ -120,8 +125,8 @@ function gradeFeeFor(courses: PublicCourse[], grade: Grade): GradeFee | null {
       ? { kind: "perSubject", cbse: boardFee("CBSE"), stateBoard: boardFee("STATE_BOARD") }
       : undefined;
 
-  if (!tuition && !olympiad) return null;
-  return { grade, tuition, subjects, olympiad };
+  if (!tuition && !olympiad && !allSubjects) return null;
+  return { grade, tuition, subjects, olympiad, allSubjects };
 }
 
 /**

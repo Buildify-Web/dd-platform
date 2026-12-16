@@ -15,7 +15,7 @@ import { assertClassAccess, assertStudentAccess } from "../../services/scope";
  */
 export const filesRouter = Router();
 
-const STAFF_UPLOADS: FilePurpose[] = ["AVATAR", "HOMEWORK", "ASSIGNMENT", "QUESTION_PAPER", "ANNOUNCEMENT"];
+const STAFF_UPLOADS: FilePurpose[] = ["AVATAR", "HOMEWORK", "HOMEWORK_ATTACHMENT", "ASSIGNMENT", "QUESTION_PAPER", "ANNOUNCEMENT"];
 /** What a parent may upload: a homework photo and a payment screenshot (CLAUDE.md 5.4, 5.8). */
 const PARENT_UPLOADS: FilePurpose[] = ["HOMEWORK", "PAYMENT_PROOF"];
 
@@ -27,7 +27,7 @@ filesRouter.post(
   async (req, res) => {
     const a = actor(req);
     const { purpose } = parseQuery(
-      z.object({ purpose: z.enum(["AVATAR", "STUDENT_PHOTO", "HOMEWORK", "ASSIGNMENT", "QUESTION_PAPER", "PAYMENT_PROOF", "ANNOUNCEMENT", "GALLERY", "ACHIEVEMENT"]) }),
+      z.object({ purpose: z.enum(["AVATAR", "STUDENT_PHOTO", "HOMEWORK", "HOMEWORK_ATTACHMENT", "ASSIGNMENT", "QUESTION_PAPER", "PAYMENT_PROOF", "ANNOUNCEMENT", "GALLERY", "ACHIEVEMENT"]) }),
       req.query,
     );
     // Parents get only their own list; staff keep the staff list; admin may upload anything.
@@ -59,6 +59,12 @@ async function checkAccess(file: StoredFile, a: Actor | null) {
   }
   if (!a) return; // signed link: token already proves access
   if (a.isAdmin || file.uploadedById === a.id) return;
+  if (file.purpose === "HOMEWORK_ATTACHMENT") {
+    const hw = await db().homework.findFirst({ where: { attachmentFileId: file.id }, include: { course: true } });
+    if (!hw) throw notFound("File");
+    await assertClassAccess(a, hw);
+    return;
+  }
   if (file.purpose === "HOMEWORK") {
     const sub = await db().homeworkSubmission.findFirst({ where: { imageFileId: file.id }, select: { studentId: true } });
     if (!sub) throw notFound("File");

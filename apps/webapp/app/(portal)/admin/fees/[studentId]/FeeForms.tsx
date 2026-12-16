@@ -4,12 +4,12 @@ import { formatINR, istDate, type FeeStatus, type PaymentMethod } from "@dd/shar
 import { useState } from "react";
 import { ActionButton, Dialog, Field, SelectBox, Toggle, useAction } from "@/components/ui/client";
 import { btn, Card, cx, Empty, inputCls } from "@/components/ui/kit";
-import { addEnrolment, addOneTimeCharge, overrideFee, recordPayment, removeCharge, removeEnrolment, setFeeReminders, setFeeStatus } from "@/lib/actions";
+import { addEnrolment, addOneTimeCharge, overrideFee, recordPayment, removeCharge, removeEnrolment, saveEnrolmentHours, setFeeReminders, setFeeStatus } from "@/lib/actions";
 
 const digits = (v: string) => v.replace(/\D/g, "");
 
 /** A course the student is on, as the fee record shows it. `standard` is this month's charge without changes. */
-export type EnrolledCourse = { id: string; courseId: string; name: string; detail: string | null; pricing: string; units: number; standard: number; override: number | null };
+export type EnrolledCourse = { id: string; courseId: string; name: string; detail: string | null; pricing: string; units: number; hours: number | null; fee: number; standard: number; override: number | null };
 /** A course the admin can add for the student's grade. */
 export type AddableCourse = { id: string; label: string; pricing: string; fee: number };
 
@@ -156,6 +156,7 @@ export function CourseLines({ studentId, month, enrolments, addable, currentMont
               <div className="min-w-0">
                 <p className="text-[14px] font-medium">{e.name}</p>
                 {e.detail && <p className="text-[12.5px] text-muted">{e.detail}</p>}
+                {e.pricing === "PER_HOUR" && e.override === null && <HoursLine key={`${month}-${e.id}-${e.hours ?? "none"}`} studentId={studentId} month={month} enrolment={e} />}
                 {e.override !== null && <p className="text-[12px] text-brand">Fee changed for this student (standard {formatINR(e.standard)})</p>}
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -299,5 +300,69 @@ export function OneTimeButton({ studentId, month }: { studentId: string; month: 
         </div>
       </Dialog>
     </span>
+  );
+}
+
+/** One-to-one (per hour) course on the fee record: enter, edit or delete the hours attended this month; the fee follows. */
+function HoursLine({ studentId, month, enrolment }: { studentId: string; month: string; enrolment: EnrolledCourse }) {
+  const saved = enrolment.hours;
+  const [editing, setEditing] = useState(saved === null);
+  const [hours, setHours] = useState(saved === null ? "" : String(saved));
+  const [pending, run] = useAction();
+  const n = hours === "" ? 0 : Number(hours);
+  const save = (value: number | null, success: string) =>
+    void run(() => saveEnrolmentHours(studentId, enrolment.id, value, month), { success, onOk: () => setEditing(false) });
+
+  if (!editing && saved !== null) {
+    return (
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <span className="text-[12.5px] text-ink">
+          {saved} {saved === 1 ? "hour" : "hours"} × {formatINR(enrolment.fee)} = {formatINR(enrolment.fee * saved)} · billed next month
+        </span>
+        <button type="button" className={btn.whiteSm} onClick={() => setEditing(true)}>
+          Edit hours
+        </button>
+        <ActionButton
+          className={btn.whiteSm}
+          action={() => saveEnrolmentHours(studentId, enrolment.id, null, month)}
+          success="Hours removed. The fee follows the subjects' hours again."
+          confirm={{ title: "Delete these hours?", body: "The hours for this month are removed. The fee goes back to the hours on the student's subjects.", confirmLabel: "Delete", danger: true }}
+        >
+          Delete hours
+        </ActionButton>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-2 grid gap-1.5">
+      <label className="text-[12px] text-muted" htmlFor={`hours-${enrolment.id}`}>
+        Enter how many hours the student attended
+      </label>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          id={`hours-${enrolment.id}`}
+          type="number"
+          min={0}
+          max={744}
+          inputMode="numeric"
+          value={hours}
+          onChange={(e) => setHours(e.target.value)}
+          className={cx(inputCls, "h-9 w-24 px-3 text-[13.5px]")}
+        />
+        <span className="text-[12.5px] text-ink">
+          {hours === "" ? `${formatINR(enrolment.fee)} an hour` : `${n} × ${formatINR(enrolment.fee)} = ${formatINR(enrolment.fee * n)} · billed next month`}
+        </span>
+        <button type="button" className={btn.whiteSm} disabled={pending || hours === ""} onClick={() => save(Number(hours), "Hours saved. This month's fee was updated.")}>
+          {pending && <span className="spinner" />}
+          Save hours
+        </button>
+        {saved !== null && (
+          <button type="button" className={btn.whiteSm} onClick={() => { setHours(String(saved)); setEditing(false); }}>
+            Cancel
+          </button>
+        )}
+      </div>
+    </div>
   );
 }

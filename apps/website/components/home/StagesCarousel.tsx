@@ -15,7 +15,7 @@ function buildStages(bands: GradeBand[]) {
   return [
   {
     key: "foundation",
-    title: "Foundation",
+    title: "Stepping Stones",
     grades: "Pre-KG – Grade 8",
     desc: "Daily tuition that builds strong basics across school subjects.",
     points: ["Phonics for Pre-KG to Grade 2", "Group or one-on-one classes"],

@@ -55,7 +55,11 @@ export const milestones = [
   },
 ];
 
-export const syllabi = ["State Board", "Matriculation", "CBSE", "IGCSE"];
+export const syllabi = ["State Board (Matriculation)", "CBSE", "IGCSE", "International Board"];
+/** Notes shown behind the "i" on a syllabus card, keyed by the syllabus name above. */
+export const syllabusNotes: Record<string, string> = {
+  "State Board (Matriculation)": "State Board and Matriculation share the same syllabus under the Samacheer Kalvi system.",
+};
 
 export const teachingPillars = ["Personal attention", "Strong concept clarity", "Regular tests", "Continuous mentoring"];
 

@@ -30,7 +30,7 @@ import { idParam, parseBody, parseQuery, zId, zMonth, zPage, zSearch } from "../
 import { nextStudentCode } from "../../lib/codes";
 import { audit } from "../../services/audit";
 import { removeFile } from "../../services/files";
-import { balanceOf, billableUnits, courseLine, ensureRecord, recalc, studentSubjectNames, syncEnrolmentUnits } from "../../services/fees";
+import { balanceOf, billableUnits, courseLine, ensureRecord, nextMonth, recalc, refreshCourseCharges, studentSubjectNames, syncEnrolmentUnits } from "../../services/fees";
 import { checkSubjectPicks } from "../courses/subject-picks";
 import { parseClassKey } from "../../services/attendance";
 import { assertStudentAccess, classStudentsWhere, teacherClasses, staffSubjectGroups } from "../../services/scope";
@@ -599,6 +599,25 @@ studentsRouter.post("/:id/enrolments", ...adminOnly, async (req, res) => {
   });
   await audit(req, { area: "STUDENTS", action: "enrolment.add", summary: `enrolled ${s.name} in ${courseTitle(course, s.grade)} (${formatINR(line.base)} a month)`, entityType: "Student", entityId: id });
   res.status(201).json({ ok: true });
+});
+
+/** Hours attended this month on a per-hour course. The fee is hours × the course's hourly rate; the fee record follows. */
+studentsRouter.put("/:id/enrolments/:enrolmentId/hours", ...adminOnly, async (req, res) => {
+  const id = idParam(req.params.id, "That student");
+  const enrolmentId = idParam(req.params.enrolmentId, "That enrolment");
+  const { hours, month: asMonth } = parseBody(z.object({ hours: z.number().int({ error: "Whole hours only." }).min(0).max(744).nullable(), month: zMonth.optional() }).strict(), req.body);
+  const e = await db().enrolment.findFirst({ where: { id: enrolmentId, studentId: id, endedAt: null }, include: { course: true, student: true } });
+  if (!e) throw notFound("That enrolment");
+  if (e.course.pricing !== "PER_HOUR") throw badRequest("Hours are entered only for one-to-one (per hour) courses.");
+  // Hours belong to the month they were attended in (this month, or an earlier one). They are billed on the next month's record.
+  const month = asMonth ?? monthKey();
+  if (month > monthKey()) throw badRequest("Hours can't be entered for a future month.");
+  if (hours === null) await db().courseHours.deleteMany({ where: { enrolmentId, month } });
+  else await db().courseHours.upsert({ where: { enrolmentId_month: { enrolmentId, month } }, create: { enrolmentId, month, hours }, update: { hours } });
+  // These hours are billed on next month's record, so that record is the one to rebuild.
+  await refreshCourseCharges(e.courseId, nextMonth(month)).catch(() => undefined);
+  await audit(req, { area: "STUDENTS", action: "enrolment.hours", summary: `set ${hours ?? "subject"} hours for ${e.course.name} for ${e.student.name} (${month})`, entityType: "Enrolment", entityId: enrolmentId, toLabel: hours === null ? null : `${hours} ${hours === 1 ? "hour" : "hours"}` });
+  res.json({ ok: true });
 });
 
 studentsRouter.delete("/:id/enrolments/:enrolmentId", ...adminOnly, async (req, res) => {
