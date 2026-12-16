@@ -34,6 +34,7 @@ export function NewAssignment({ classes }: { classes: ClassOpt[] }) {
 
   return (
     <Card title="New assignment" className="content-start self-start">
+      <div className="grid gap-6">
       <Step n={1} title="Choose the grade">
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {grades.map((g) => (
@@ -62,19 +63,22 @@ export function NewAssignment({ classes }: { classes: ClassOpt[] }) {
       </Step>
 
       <Step n={3} title="Add the file and share" disabled={!cls}>
+        <div className="grid gap-3">
         {cls && (
-          <p className="mb-3 rounded-xl bg-cream px-3.5 py-2.5 text-[13.5px]">
+          <p className="rounded-xl bg-cream px-3.5 py-2.5 text-[13.5px]">
             Sharing with <strong className="font-semibold">{cls.label}</strong>
           </p>
         )}
         <UploadField purpose="ASSIGNMENT" accept=".pdf,.doc,.docx,image/*" maxMb={10} hint="PDF, Word or photo" value={file} onChange={setFile} />
-        <label className={cx(labelCls, "mt-4")} htmlFor="asg-title">
+        <div className="grid gap-1.5">
+        <label className={labelCls} htmlFor="asg-title">
           Title
         </label>
         <input id="asg-title" maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} className={inputCls} />
+        </div>
         <button
           type="button"
-          className={cx(btn.dark, "mt-5 w-full")}
+          className={cx(btn.dark, "w-full")}
           disabled={pending || !cls || !file || !title.trim()}
           onClick={() => {
             if (!cls || !file) return;
@@ -87,8 +91,10 @@ export function NewAssignment({ classes }: { classes: ClassOpt[] }) {
           {pending && <span className="spinner" />}
           Share with class
         </button>
-        <p className="mt-3 text-[12.5px] text-muted">Students and parents get a link right away.</p>
+        <p className="text-[12.5px] text-muted">Students and parents get a link right away.</p>
+        </div>
       </Step>
+      </div>
     </Card>
   );
 }

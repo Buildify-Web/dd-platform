@@ -4,8 +4,8 @@ import Link from "next/link";
 import { Card, btn, Pill } from "@/components/ui/kit";
 import { api } from "@/lib/api";
 import { requireAdmin } from "@/lib/portal";
-import { CancelChoice } from "../../CancelChoice";
-import { ClassDayActions } from "../../ClassDayActions";
+import { CancelChoice } from "../../../approvals/CancelChoice";
+import { ClassDayActions } from "../../../approvals/ClassDayActions";
 
 export const metadata: Metadata = { title: "Class request" };
 
@@ -41,7 +41,7 @@ const Row = ({ label, value }: { label: string; value: string }) => (
 
 /** One class request: what is asked (the class and its date or move), and the admin's choice. */
 export default async function ClassRequestPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireAdmin("/admin/approvals");
+  await requireAdmin("/admin/leave");
   const { id } = await params;
   const d = await api<Detail>(`/v1/class-days/${id}`);
   const pending = d.status === "PENDING";
@@ -57,9 +57,9 @@ export default async function ClassRequestPage({ params }: { params: Promise<{ i
     <>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <h1 className="flex flex-wrap items-baseline gap-x-3 text-[clamp(1.4rem,2.2vw,1.65rem)] font-normal">
-          {title} <span className="text-[12.5px] text-muted">Approvals / Leave</span>
+          {title} <span className="text-[12.5px] text-muted">Leave requests</span>
         </h1>
-        <Link href="/admin/approvals?tab=leave" className={btn.white}>
+        <Link href="/admin/leave" className={btn.white}>
           ← Back to leave
         </Link>
       </div>

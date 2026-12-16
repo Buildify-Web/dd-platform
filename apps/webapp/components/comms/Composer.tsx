@@ -276,16 +276,10 @@ function Step({ n, title, sub }: { n: number; title: string; sub: string }) {
 }
 
 function AttachButton({ onUploaded }: { onUploaded: (f: Uploaded) => void }) {
-  const [open, setOpen] = useState(false);
-  if (open)
-    return (
-      <div className="w-full basis-full">
-        <UploadField purpose="ANNOUNCEMENT" accept=".pdf,image/*" maxMb={5} hint="PDF or image, up to 5 MB" value={null} onChange={(f) => f && onUploaded(f)} compact />
-      </div>
-    );
+  // One step: the upload area opens straight away; picking or dropping a file attaches it.
   return (
-    <button type="button" className={btn.whiteSm} onClick={() => setOpen(true)}>
-      Choose file
-    </button>
+    <div className="w-full basis-full">
+      <UploadField purpose="ANNOUNCEMENT" accept=".pdf,image/*" maxMb={5} title="Add a file" hint="PDF or image, up to 5 MB" value={null} onChange={(f) => f && onUploaded(f)} compact />
+    </div>
   );
 }

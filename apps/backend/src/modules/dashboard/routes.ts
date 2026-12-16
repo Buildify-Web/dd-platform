@@ -1,4 +1,4 @@
-import { auditAreaLabel, gradeLabel, monthKey, monthLabel } from "@dd/shared/domain";
+import { auditAreaLabel, gradeLabel, hasTwoSessions, monthKey, monthLabel } from "@dd/shared/domain";
 import { Router } from "express";
 import { dbDate, greeting, hhmmToMinutes, istMinutes, istTime, istWeekday, shortDate, todayIst, ymd } from "../../lib/dates";
 import { db } from "../../lib/db";
@@ -88,7 +88,11 @@ dashboardRouter.get("/staff", authenticate, requireRole("STAFF", "ADMIN"), async
   const firstStart = (c: ClassInfo) => todayOf(c)[0]?.startTime ?? "99";
   const list = (scheduledToday.length ? scheduledToday : classes).sort((x, y) => firstStart(x).localeCompare(firstStart(y)));
 
+  const { sessionSplit } = await getSettings();
   const rows = [];
+  // The attendance session a class opens on: one session for Grade 8 and below; Grade 9+ is Morning before the session split, else Evening.
+  const sessionFor = (grade: Parameters<typeof hasTwoSessions>[0], startTime: string | undefined) =>
+    !hasTwoSessions(grade) ? "DAY" : startTime && hhmmToMinutes(startTime) >= hhmmToMinutes(sessionSplit) ? "EVENING" : "MORNING";
   for (const c of list) {
     const [attendance, update] = await Promise.all([
       db().attendanceRecord.count({ where: { date: today, student: classStudentsWhere({ grade: c.grade, courseId: c.courseId }, a.id) } }),
@@ -139,6 +143,7 @@ dashboardRouter.get("/staff", authenticate, requireRole("STAFF", "ADMIN"), async
           time: `${fmt(upcoming.slot.startTime)} – ${fmt(upcoming.slot.endTime)} ${hhmmToMinutes(upcoming.slot.startTime) >= 720 ? "PM" : "AM"}`,
           room: upcoming.slot.room,
           students: upcoming.c.studentCount,
+          session: sessionFor(upcoming.c.grade, upcoming.slot.startTime),
         }
       : null,
     classes: rows.map((r) => ({
@@ -146,6 +151,7 @@ dashboardRouter.get("/staff", authenticate, requireRole("STAFF", "ADMIN"), async
       label: r.label,
       time: r.blocks.length ? r.blocks.map((s) => fmt(s.startTime)).join(" · ") : null,
       students: r.studentCount,
+      session: sessionFor(r.grade, r.blocks[0]?.startTime),
       attendanceDone: r.attendanceDone,
       updateDone: r.updateDone,
       past: r.past,

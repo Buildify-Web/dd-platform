@@ -2,9 +2,9 @@ import { clockLabel, istDate } from "@dd/shared/domain";
 import type { Metadata } from "next";
 import { RequestForm } from "@/components/requests/RequestForm";
 import { DateFilter } from "@/components/ui/DateFilter";
-import { Card, Empty, Pill } from "@/components/ui/kit";
+import { Card, Empty, Pager, Pill, PillTabs } from "@/components/ui/kit";
 import Link from "next/link";
-import { api, param, type SearchParams } from "@/lib/api";
+import { api, param, qs, type SearchParams } from "@/lib/api";
 import { requireStaff } from "@/lib/portal";
 
 export const metadata: Metadata = { title: "Requests" };
@@ -24,6 +24,14 @@ type ClassRequest = {
   requestedAt: string;
 };
 type LeaveItem = { id: string; fromDate: string; toDate: string; reason: string; status: string; decisionNote: string | null };
+
+const PER_PAGE = 10;
+const STATUS_TABS = [
+  { key: "all", label: "All" },
+  { key: "PENDING", label: "Pending" },
+  { key: "APPROVED", label: "Approved" },
+  { key: "REJECTED", label: "Rejected" },
+] as const;
 
 const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const kindWord = { POSTPONE: "Postpone", PREPONE: "Prepone", CANCEL: "Cancel class" } as const;
@@ -67,7 +75,15 @@ export default async function StaffRequestsPage({ searchParams }: { searchParams
     })),
   ];
   // With a date chosen, show the requests that cover that day (a leave range, or a class's original or new date).
-  const shown = day ? mine.filter((r) => r.from <= day && day <= r.to) : mine;
+  const byDate = day ? mine.filter((r) => r.from <= day && day <= r.to) : mine;
+  // Status filter, then 10 per page. Newest first is the order the API gives.
+  const statusParam = param(sp.status);
+  const status = STATUS_TABS.some((t) => t.key === statusParam) ? statusParam : "all";
+  const filtered = status === "all" ? byDate : byDate.filter((r) => r.status === status);
+  const pages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
+  const page = Math.min(Math.max(1, Number(param(sp.page)) || 1), pages);
+  const shown = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+  const listHref = (over: Record<string, string | number>) => `/staff/requests${qs({ date: day, status: status === "all" ? "" : status, page: "", ...over })}`;
 
   return (
     <>
@@ -84,15 +100,18 @@ export default async function StaffRequestsPage({ searchParams }: { searchParams
             <span className="flex flex-wrap items-center gap-3">
               <DateFilter id="my-requests-date" value={day} label="Date" />
               {day && (
-                <Link href="/staff/requests" className="text-[12.5px] text-brand-deep hover:underline">
+                <Link href={listHref({ date: "" })} className="text-[12.5px] text-brand-deep hover:underline">
                   Show all
                 </Link>
               )}
             </span>
           }
         >
+          <div className="mb-3">
+            <PillTabs active={status} tabs={STATUS_TABS.map((t) => ({ key: t.key, label: t.label, href: listHref({ status: t.key === "all" ? "" : t.key }) }))} />
+          </div>
           {shown.length === 0 ? (
-            <Empty title={day ? "No requests on this date" : "No requests yet"}>Leave and class changes you send appear here with their status.</Empty>
+            <Empty title={filtered.length === 0 && (day || status !== "all") ? "No requests match" : day ? "No requests on this date" : "No requests yet"}>Leave and class changes you send appear here with their status.</Empty>
           ) : (
             <ul className="divide-y divide-line">
               {shown.map((r) => (
@@ -107,6 +126,11 @@ export default async function StaffRequestsPage({ searchParams }: { searchParams
                 </li>
               ))}
             </ul>
+          )}
+          {pages > 1 && (
+            <div className="mt-4 flex justify-end border-t border-line pt-3">
+              <Pager page={page} pageSize={PER_PAGE} total={filtered.length} href={(p) => listHref({ page: p === 1 ? "" : p })} />
+            </div>
           )}
         </Card>
       </div>

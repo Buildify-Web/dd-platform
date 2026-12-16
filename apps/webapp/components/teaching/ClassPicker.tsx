@@ -62,7 +62,6 @@ export function ClassPicker({
                 )}
               >
                 {c.short}
-                <span className={cx("text-[12px]", on ? "text-ink/70" : "text-muted")}>{c.studentCount}</span>
               </Link>
             );
           })}

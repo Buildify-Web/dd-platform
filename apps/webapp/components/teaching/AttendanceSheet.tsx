@@ -109,7 +109,7 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
         <Card className="mb-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
             {filters}
-            <button type="button" className={btn.white} disabled={!count(null)} onClick={markRest}>
+            <button type="button" className={btn.white} disabled title="Admin marks a student only after the staff has marked them" onClick={markRest}>
               Mark all unmarked present
             </button>
           </div>
@@ -160,7 +160,16 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
                           </span>
                         ) : (
                           <span className="flex items-center gap-2">
-                            {statusControl(r.studentId)}
+                            {r.saved ? (
+                              statusControl(r.studentId)
+                            ) : (
+                              // The outer span takes the hover (inert elements do not); the buttons inside are blocked.
+                              <span title="Waiting for the staff to mark attendance first" className="inline-flex">
+                                <div inert className="pointer-events-none opacity-50">
+                                  {statusControl(r.studentId)}
+                                </div>
+                              </span>
+                            )}
                             {r.saved ? (
                               <button
                                 type="button"

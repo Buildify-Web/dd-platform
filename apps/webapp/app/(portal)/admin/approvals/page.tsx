@@ -48,18 +48,30 @@ const statusPill = (s: string) =>
 
 /** Everything waiting for the admin: registrations, course changes, leave, teaching changes. */
 export default async function ApprovalsPage({ searchParams }: { searchParams: SearchParams }) {
-  await requireAdmin("/admin/approvals");
+  return <ApprovalsView searchParams={searchParams} />;
+}
+
+/**
+ * Approvals. `standalone` is the Leave Request screen: only leave requests, no Approvals tab bar.
+ */
+export async function ApprovalsView({ searchParams, standalone = false }: { searchParams: SearchParams; standalone?: boolean }) {
+  await requireAdmin(standalone ? "/admin/leave" : "/admin/approvals");
   const sp = await searchParams;
-  const tab = (["students", "staff", "enrolment", "leave", "teaching", "classes"].includes(param(sp.tab)) ? param(sp.tab) : "students") as Tab;
+  const tab: Tab = standalone ? "leave" : ((["students", "staff", "enrolment", "leave", "teaching", "classes"].includes(param(sp.tab)) ? param(sp.tab) : "students") as Tab);
   const status = param(sp.status) === "decided" ? "decided" : "pending";
   const d = await api<Data>(`/v1/approvals${qs({ tab, status })}`);
-  const href = (t: string, s = status) => `/admin/approvals${qs({ tab: t, status: s === "pending" ? "" : s })}`;
+  const href = (t: string, s = status) => (standalone ? `/admin/leave${qs({ status: s === "pending" ? "" : s })}` : `/admin/approvals${qs({ tab: t, status: s === "pending" ? "" : s })}`);
   const reviewHref = (i: Item) => (tab === "enrolment" ? `/admin/approvals/enrolment/${i.id}` : `/admin/approvals/registrations/${i.id}`);
 
   return (
     <>
-      <PageHeader title="Approvals" crumb="Main menu / Approvals" note="Registrations, course changes and teaching changes take effect only after approval." />
+      {standalone ? (
+        <PageHeader title="Leave requests" crumb="Main menu / Leave requests" note="Approve or reject staff and student leave." />
+      ) : (
+        <PageHeader title="Approvals" crumb="Main menu / Approvals" note="Registrations, course changes and teaching changes take effect only after approval." />
+      )}
       <Card pad={false}>
+        {!standalone && (
         <div className="px-4 pt-2 sm:px-5">
           <LinkTabs
             active={tab}
@@ -67,11 +79,12 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
               { key: "students", label: "Student registrations", href: href("students"), count: d.counts.students },
               { key: "staff", label: "Staff registrations", href: href("staff"), count: d.counts.staff },
               { key: "enrolment", label: "Enrolment changes", href: href("enrolment"), count: d.counts.enrolment },
-              { key: "leave", label: "Leave", href: href("leave"), count: d.counts.leave },
               { key: "teaching", label: "Teaching changes", href: href("teaching"), count: d.counts.teaching },
+              { key: "classes", label: "Class days", href: href("classes"), count: d.counts.classDays },
             ]}
           />
         </div>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
           <PillTabs active={status} tabs={[{ key: "pending", label: "Waiting", href: href(tab, "pending") }, { key: "decided", label: "Decided", href: href(tab, "decided") }]} />
         </div>
@@ -122,7 +135,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
                     <td className={`${td} text-right`}>
                       {tab === "leave" || tab === "teaching" || tab === "classes" ? (
                         i.status === "PENDING" ? (
-                          tab === "leave" ? (i.requestKind ? <Link href={`/admin/approvals/class-day/${i.id}`} className={btn.darkSm}>View</Link> : <LeaveActions id={i.id} />) : <TeachingActions id={i.id} />
+                          tab === "leave" ? (i.requestKind ? <Link href={`/admin/leave/class-day/${i.id}`} className={btn.darkSm}>View</Link> : <LeaveActions id={i.id} />) : <TeachingActions id={i.id} />
                         ) : (
                           <span className="text-[12px] text-muted">{i.decisionNote ?? "—"}</span>
                         )

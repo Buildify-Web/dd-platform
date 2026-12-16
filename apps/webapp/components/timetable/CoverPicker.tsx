@@ -65,7 +65,7 @@ export function CoverPicker({
               void run(() => setTimetableCover(slotId, date, pick), {
                 success: approve && pick ? `Approved. ${name} takes the class on ${date}.` : pick ? "Cover confirmed for this day." : "Back to the usual tutor for this day.",
                 onOk: () => {
-                  if (approve) router.push("/admin/approvals?tab=leave");
+                  if (approve) router.push("/admin/leave");
                 },
               })
             }

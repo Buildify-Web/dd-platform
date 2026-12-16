@@ -31,6 +31,8 @@ const auditQuery = z.object({
   to: zDate.default(() => todayIst()),
   before: z.iso.datetime().optional(),
   format: z.string().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  size: z.coerce.number().int().min(10).max(20).default(10),
 });
 
 function auditWhere(q: z.infer<typeof auditQuery>): Prisma.AuditLogWhereInput {
@@ -55,12 +57,16 @@ const maskIp = (ip: string | null) => (ip ? (ip.includes(".") ? ip.split(".").sl
 
 auditRouter.get("/", async (req, res) => {
   const q = parseQuery(auditQuery, req.query);
-  const rows = await db().auditLog.findMany({ where: auditWhere(q), orderBy: { createdAt: "desc" }, take: 41 });
-  const more = rows.length > 40;
+  // Numbered pages of entries (10 / 15 / 20 per page), newest first.
+  const listWhere = auditWhere(q);
+  const total = await db().auditLog.count({ where: listWhere });
+  const pages = Math.max(1, Math.ceil(total / q.size));
+  const page = Math.min(q.page, pages);
+  const rows = await db().auditLog.findMany({ where: listWhere, orderBy: { createdAt: "desc" }, skip: (page - 1) * q.size, take: q.size });
   const today = todayIst();
   const yesterday = addDays(today, -1);
   const days = new Map<string, unknown[]>();
-  for (const r of rows.slice(0, 40)) {
+  for (const r of rows) {
     const d = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(r.createdAt);
     const label = `${d === today ? "Today" : d === yesterday ? "Yesterday" : new Intl.DateTimeFormat("en-IN", { weekday: "short", timeZone: "Asia/Kolkata" }).format(r.createdAt)} · ${shortDate(r.createdAt)}`;
     if (!days.has(label)) days.set(label, []);
@@ -94,7 +100,11 @@ auditRouter.get("/", async (req, res) => {
   ]);
   res.json({
     days: [...days.entries()].map(([label, items]) => ({ label, items })),
-    next: more ? rows[39]!.createdAt.toISOString() : null,
+    next: null,
+    page,
+    pages,
+    total,
+    size: q.size,
     week: { total: week.length, perDay },
     byArea: byArea.map((a) => ({ area: a.area, label: auditAreaLabel[a.area], count: a._count._all })),
     mostActive: byActor.map((a) => ({ name: a.actorName, role: a.actorRole, count: a._count._all })),

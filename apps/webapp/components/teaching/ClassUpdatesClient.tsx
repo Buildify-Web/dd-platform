@@ -30,7 +30,18 @@ export function PostUpdateForm({ cls, parents }: { cls: ClassOpt; parents?: numb
       <label htmlFor="cu-text" className={labelCls}>
         What did you teach today?
       </label>
-      <textarea id="cu-text" rows={4} maxLength={TEXT_MAX} required value={text} onChange={(e) => setText(e.target.value)} className={textareaCls} />
+      {/* The border and rounding sit on this box; the textarea is inset inside it so the scrollbar stays inside the rounded edge. */}
+      <div className="rounded-xl border border-field bg-white p-2 transition-colors focus-within:border-ink/40 focus-within:ring-2 focus-within:ring-brand/15">
+        <textarea
+          id="cu-text"
+          rows={4}
+          maxLength={TEXT_MAX}
+          required
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          className="block w-full resize-none rounded-lg border-0 bg-transparent px-2 py-1.5 pb-3 text-base text-ink outline-none [scrollbar-width:thin] sm:text-[14px]"
+        />
+      </div>
       <p className="mt-1 text-right text-[11.5px] text-muted">
         {text.length} / {TEXT_MAX}
       </p>

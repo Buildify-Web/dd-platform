@@ -19,7 +19,8 @@ myTimetableRouter.use(authenticate, requireRole("STAFF"));
 
 myTimetableRouter.get("/", async (req, res) => {
   const a = actor(req);
-  const classes = await teacherClasses(a.id);
+  // Every class on the teacher's timetable, including one with no students named yet (a newly added timing).
+  const classes = (await staffClasses(a.id)).filter((c) => c.slots.length > 0);
   // Approved changes for the next 60 days: their moved or cancelled classes, and the classes they cover or are covered in.
   const from = dbDate(todayIst());
   const to = dbDate(addDays(todayIst(), 60));

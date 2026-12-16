@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { FilterSelect } from "@/components/ui/client";
 import { DateFilter } from "@/components/ui/DateFilter";
-import { btn, Card, cx, Empty, PageHeader, Pill, PillTabs, StatCard, StatGrid, Table, td, th } from "@/components/ui/kit";
+import { btn, Card, cx, Empty, PageHeader, Pager, Pill, PillTabs, StatCard, StatGrid, Table, td, th } from "@/components/ui/kit";
 import { api, param, qs, type SearchParams } from "@/lib/api";
 import { addDays } from "@/lib/date-utils";
 import { getMeta, requireAdmin } from "@/lib/portal";
@@ -43,6 +43,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
   const courses = f.grade ? meta.courses.filter((c) => c.grades.includes(f.grade as never)) : meta.courses;
   const q = qs({ from: f.from, to: f.to, grade: f.grade, courseId: f.courseId });
   const exp = (format: string) => `/api/export${qs({ src: `${tab.src}/export`, from: f.from, to: f.to, grade: f.grade, courseId: f.courseId, format })}`;
+  const paging: Paging = { page: Math.max(1, Number(param(sp.page)) || 1), size: SIZES.includes(Number(param(sp.size))) ? Number(param(sp.size)) : SIZES[0]! };
+  const pageHref: PageHref = (p, size) => `/admin/reports${qs({ tab: tab.key === "attendance" ? "" : tab.key, from: param(sp.from), to: param(sp.to), grade: f.grade, courseId: f.courseId, page: p === 1 ? "" : p, size: size === SIZES[0] ? "" : size })}`;
   const tabHref = (k: string) => `/admin/reports${qs({ tab: k === "attendance" ? "" : k, from: param(sp.from), to: param(sp.to), grade: f.grade })}`;
 
   return (
@@ -75,10 +77,30 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
         </div>
       </Card>
       {tab.key === "attendance" && <AttendanceReport q={q} />}
-      {tab.key === "homework" && <HomeworkReport q={q} />}
-      {tab.key === "dues" && <DuesReport grade={f.grade} />}
-      {tab.key === "collection" && <CollectionReport q={q} />}
+      {tab.key === "homework" && <HomeworkReport q={q} paging={paging} pageHref={pageHref} />}
+      {tab.key === "dues" && <DuesReport grade={f.grade} paging={paging} pageHref={pageHref} />}
+      {tab.key === "collection" && <CollectionReport q={q} paging={paging} pageHref={pageHref} />}
     </>
+  );
+}
+
+type Paging = { page: number; size: number };
+type PageHref = (page: number, size: number) => string;
+const SIZES = [10, 15, 20];
+/** Slices a report's rows to the current page. */
+function slicePage<T>(rows: T[], p: Paging) {
+  const pages = Math.max(1, Math.ceil(rows.length / p.size));
+  const page = Math.min(p.page, pages);
+  return { shown: rows.slice((page - 1) * p.size, page * p.size), page, pages };
+}
+/** Rows-per-page choice and page numbers under a report table. Shown when there is more than one page. */
+function PageFooter({ total, page, size, href }: { total: number; page: number; size: number; href: PageHref }) {
+  if (total <= SIZES[0]!) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line py-3">
+      <FilterSelect name="size" label="Rows per page" value={String(size)} clear={["page"]} options={SIZES.map((n) => ({ value: String(n), label: `${n} rows` }))} />
+      <Pager page={page} pageSize={size} total={total} href={(p) => href(p, size)} />
+    </div>
   );
 }
 
@@ -152,8 +174,9 @@ async function AttendanceReport({ q }: { q: string }) {
   );
 }
 
-async function HomeworkReport({ q }: { q: string }) {
+async function HomeworkReport({ q, paging, pageHref }: { q: string; paging: Paging; pageHref: PageHref }) {
   const d = await api<Homework>(`/v1/homework/report/summary${q}`);
+  const rows = slicePage(d.rows, paging);
   const rate = d.totals.expected ? Math.round((d.totals.submitted / d.totals.expected) * 100) : null;
   return (
     <>
@@ -181,7 +204,7 @@ async function HomeworkReport({ q }: { q: string }) {
                 </tr>
               </thead>
               <tbody>
-                {d.rows.map((r) => (
+                {rows.shown.map((r) => (
                   <tr key={r.id}>
                     <td className={td}>{r.title}</td>
                     <td className={`${td} text-ink-soft`}>{r.classLabel}</td>
@@ -196,6 +219,7 @@ async function HomeworkReport({ q }: { q: string }) {
                 ))}
               </tbody>
             </Table>
+            <PageFooter total={d.rows.length} page={rows.page} size={paging.size} href={pageHref} />
           </div>
         )}
       </Card>
@@ -203,8 +227,9 @@ async function HomeworkReport({ q }: { q: string }) {
   );
 }
 
-async function DuesReport({ grade }: { grade: string }) {
+async function DuesReport({ grade, paging, pageHref }: { grade: string; paging: Paging; pageHref: PageHref }) {
   const d = await api<Dues>(`/v1/reports/dues${qs({ grade })}`);
+  const rows = slicePage(d.rows, paging);
   return (
     <>
       <StatGrid cols={3}>
@@ -229,7 +254,7 @@ async function DuesReport({ grade }: { grade: string }) {
                 </tr>
               </thead>
               <tbody>
-                {d.rows.map((r) => (
+                {rows.shown.map((r) => (
                   <tr key={r.studentId}>
                     <td className={td}>
                       <Link href={`/admin/fees/${r.studentId}`} className="hover:underline">
@@ -248,6 +273,7 @@ async function DuesReport({ grade }: { grade: string }) {
                 ))}
               </tbody>
             </Table>
+            <PageFooter total={d.rows.length} page={rows.page} size={paging.size} href={pageHref} />
           </div>
         )}
       </Card>
@@ -255,8 +281,9 @@ async function DuesReport({ grade }: { grade: string }) {
   );
 }
 
-async function CollectionReport({ q }: { q: string }) {
+async function CollectionReport({ q, paging, pageHref }: { q: string; paging: Paging; pageHref: PageHref }) {
   const d = await api<Collection>(`/v1/reports/collection${q}`);
+  const rows = slicePage(d.rows, paging);
   const max = Math.max(...d.byDay.map((x) => x.amount), 1);
   return (
     <>
@@ -294,7 +321,7 @@ async function CollectionReport({ q }: { q: string }) {
                 </tr>
               </thead>
               <tbody>
-                {d.rows.map((r) => (
+                {rows.shown.map((r) => (
                   <tr key={r.id}>
                     <td className={td}>{r.date}</td>
                     <td className={td}>
@@ -308,6 +335,7 @@ async function CollectionReport({ q }: { q: string }) {
                 ))}
               </tbody>
             </Table>
+            <PageFooter total={d.rows.length} page={rows.page} size={paging.size} href={pageHref} />
           </div>
         )}
       </Card>

@@ -1,8 +1,10 @@
-import { redirect } from "next/navigation";
-import { requireAdmin } from "@/lib/portal";
+import type { Metadata } from "next";
+import { ApprovalsView } from "../approvals/page";
+import type { SearchParams } from "@/lib/api";
 
-/** "Leave requests" in the sidebar opens the Leave tab of Approvals. */
-export default async function LeavePage() {
-  await requireAdmin("/admin/leave");
-  redirect("/admin/approvals?tab=leave");
+export const metadata: Metadata = { title: "Leave requests" };
+
+/** "Leave requests" in the Main menu: a standalone Leave Request screen, not inside Approvals. */
+export default async function LeavePage({ searchParams }: { searchParams: SearchParams }) {
+  return <ApprovalsView searchParams={searchParams} standalone />;
 }

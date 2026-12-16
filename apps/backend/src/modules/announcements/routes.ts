@@ -297,15 +297,20 @@ const groupOf = (a: Actor, c: NotificationCategory) => Object.entries(a.isAdmin 
 
 notificationsRouter.get("/", async (req, res) => {
   const a = actor(req);
-  const q = parseQuery(z.object({ filter: z.string().max(20).default("all"), date: zDate.optional() }), req.query);
+  const q = parseQuery(z.object({ filter: z.string().max(20).default("all"), date: zDate.optional(), page: z.coerce.number().int().min(1).default(1), size: z.coerce.number().int().min(1).max(100).optional() }), req.query);
   const groups = a.isAdmin ? ADMIN_GROUPS : STAFF_GROUPS;
   const base: Prisma.NotificationWhereInput = { userId: a.id };
   const where: Prisma.NotificationWhereInput = { ...base };
   if (q.filter === "unread") where.readAt = null;
   else if (groups[q.filter]) where.category = { in: groups[q.filter] };
   if (q.date) where.createdAt = { gte: new Date(`${q.date}T00:00:00+05:30`), lte: new Date(`${q.date}T23:59:59.999+05:30`) };
+  // Paged when a size is asked for (staff). Otherwise the newest 100, as before.
+  const size = q.size ?? 100;
+  const total = await db().notification.count({ where });
+  const pages = Math.max(1, Math.ceil(total / size));
+  const page = Math.min(q.page, pages);
   const [rows, all] = await Promise.all([
-    db().notification.findMany({ where, orderBy: { createdAt: "desc" }, take: 100 }),
+    db().notification.findMany({ where, orderBy: { createdAt: "desc" }, skip: (page - 1) * size, take: size }),
     db().notification.findMany({ where: base, select: { category: true, readAt: true, urgent: true }, take: 2000, orderBy: { createdAt: "desc" } }),
   ]);
   const counts: Record<string, number> = { all: all.length, unread: all.filter((n) => !n.readAt).length };
@@ -336,6 +341,9 @@ notificationsRouter.get("/", async (req, res) => {
     unread: counts.unread,
     urgent: all.filter((n) => n.urgent && !n.readAt).length,
     counts,
+    page,
+    pages,
+    total,
     days: [...byDay.entries()].map(([label, items]) => ({ label, items })),
   });
 });

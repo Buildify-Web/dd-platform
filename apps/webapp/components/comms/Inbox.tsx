@@ -2,13 +2,15 @@ import Link from "next/link";
 import { IBell, ICalendar, ICard, IClock, IUser, IWarn } from "@/components/portal/icons";
 import { DateFilter } from "@/components/ui/DateFilter";
 import { ActionButton } from "@/components/ui/client";
-import { btn, cx, Empty } from "@/components/ui/kit";
+import { btn, cx, Empty, Pager } from "@/components/ui/kit";
 import { api, param, qs, type SearchParams } from "@/lib/api";
 import { markAllNotificationsRead } from "@/lib/actions";
 import { NotificationAction } from "./InboxClient";
 
 type Item = { id: string; time: string; category: string; group: string; title: string; body: string; actionLabel: string | null; href: string | null; read: boolean; urgent: boolean };
-type Data = { greeting: string; unread: number; urgent: number; counts: Record<string, number>; days: { label: string; items: Item[] }[] };
+type Data = { greeting: string; unread: number; urgent: number; counts: Record<string, number>; days: { label: string; items: Item[] }[]; page: number; pages: number; total: number };
+/** Both inboxes page 10 at a time. */
+const PAGE_SIZE = 10;
 
 const GROUPS = {
   admin: [
@@ -41,7 +43,9 @@ export async function Inbox({ portal, searchParams }: { portal: "admin" | "staff
   const sp = await searchParams;
   const filter = param(sp.filter) || "all";
   const date = param(sp.date);
-  const d = await api<Data>(`/v1/notifications${qs({ filter, date })}`, portal);
+  const page = Math.max(1, Number(param(sp.page)) || 1);
+  const paged = true;
+  const d = await api<Data>(`/v1/notifications${qs({ filter, date, page: paged ? page : undefined, size: paged ? PAGE_SIZE : undefined })}`, portal);
   const base = `/${portal}/notifications`;
   return (
     <>
@@ -135,6 +139,11 @@ export async function Inbox({ portal, searchParams }: { portal: "admin" | "staff
                 </ol>
               </section>
             ))
+          )}
+          {paged && d.pages > 1 && (
+            <div className="mt-2 flex justify-end">
+              <Pager page={d.page} pageSize={1} total={d.pages} href={(p) => `${base}${qs({ filter: filter === "all" ? "" : filter, date, page: p === 1 ? "" : p })}`} />
+            </div>
           )}
         </div>
       </div>

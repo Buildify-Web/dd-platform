@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { IMegaphone, ITrash } from "@/components/portal/icons";
 import { ActionButton } from "@/components/ui/client";
-import { btn, Card, Empty, PageHeader, Pill } from "@/components/ui/kit";
-import { api } from "@/lib/api";
+import { btn, Card, Empty, PageHeader, Pager, Pill } from "@/components/ui/kit";
+import { FilterSelect } from "@/components/ui/client";
+import { api, qs } from "@/lib/api";
 import { deleteAnnouncement, sendAnnouncement } from "@/lib/actions";
 
 type Row = { id: string; kind: string; title: string; message: string; audienceLabel: string; recipients: number; status: "DRAFT" | "SCHEDULED" | "SENT"; scheduledFor: string | null; sentAt: string | null; createdAt: string; sender: string; attachmentFileId: string | null };
@@ -10,9 +11,14 @@ type Row = { id: string; kind: string; title: string; message: string; audienceL
 const fmt = (iso: string) => new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" }).format(new Date(iso));
 
 /** Sent, scheduled and draft announcements (admin) or class notices (staff), newest first. */
-export async function AnnouncementList({ portal }: { portal: "admin" | "staff" }) {
-  const { rows } = await api<{ rows: Row[] }>("/v1/announcements", portal);
+export async function AnnouncementList({ portal, page = 1, size = 10, paged = false }: { portal: "admin" | "staff"; page?: number; size?: number; paged?: boolean }) {
+  const { rows: all } = await api<{ rows: Row[] }>("/v1/announcements", portal);
+  // Both portals are paged. Each has its own page-size choices and its own URL.
+  const current = paged ? Math.min(Math.max(1, page), Math.max(1, Math.ceil(all.length / size))) : 1;
+  const rows = paged ? all.slice((current - 1) * size, current * size) : all;
   const newHref = portal === "admin" ? "/admin/announcements/new" : "/staff/notices/new";
+  const basePath = portal === "admin" ? "/admin/announcements" : "/staff/notices";
+  const sizeOptions = portal === "admin" ? [15, 20, 25] : [10, 15, 20];
   return (
     <>
       <PageHeader
@@ -88,6 +94,18 @@ export async function AnnouncementList({ portal }: { portal: "admin" | "staff" }
             </li>
           ))}
         </ul>
+      )}
+      {paged && all.length > Math.min(...sizeOptions) && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <FilterSelect
+            name="size"
+            label={portal === "admin" ? "Announcements per page" : "Notices per page"}
+            value={String(size)}
+            clear={["page"]}
+            options={sizeOptions.map((n) => ({ value: String(n), label: portal === "admin" ? `${n} per page` : `${n} notices` }))}
+          />
+          <Pager page={current} pageSize={size} total={all.length} href={(p) => `${basePath}${qs({ size, page: p === 1 ? "" : p })}`} />
+        </div>
       )}
     </>
   );

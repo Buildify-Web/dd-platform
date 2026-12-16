@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { IHistory } from "@/components/portal/icons";
 import { FilterSelect, SearchBox } from "@/components/ui/client";
 import { DateFilter } from "@/components/ui/DateFilter";
-import { btn, Card, cx, Empty, PageHeader, Pill } from "@/components/ui/kit";
+import { btn, Card, cx, Empty, PageHeader, Pager, Pill } from "@/components/ui/kit";
 import { api, param, qs, type SearchParams } from "@/lib/api";
 import { addDays } from "@/lib/date-utils";
 import { requireAdmin } from "@/lib/portal";
@@ -14,6 +14,10 @@ type Entry = { id: string; actorName: string; actorRole: string; summary: string
 type Data = {
   days: { label: string; items: Entry[] }[];
   next: string | null;
+  page: number;
+  pages: number;
+  total: number;
+  size: number;
   week: { total: number; perDay: { label: string; count: number; weekend: boolean }[] };
   byArea: { area: string; label: string; count: number }[];
   mostActive: { name: string; role: string; count: number }[];
@@ -26,7 +30,9 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
   await requireAdmin("/admin/audit");
   const sp = await searchParams;
   const f = { area: param(sp.area), q: param(sp.q), from: param(sp.from) || addDays(istDate(), -6), to: param(sp.to) || istDate() };
-  const d = await api<Data>(`/v1/audit${qs(f)}`);
+  const page = Math.max(1, Number(param(sp.page)) || 1);
+  const size = [10, 15, 20].includes(Number(param(sp.size))) ? Number(param(sp.size)) : 10;
+  const d = await api<Data>(`/v1/audit${qs({ ...f, page, size })}`);
   const max = Math.max(1, ...d.week.perDay.map((x) => x.count));
   const areaMax = Math.max(1, ...d.byArea.map((x) => x.count));
   return (
@@ -46,7 +52,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
         <div className="min-w-0">
           <Card className="mb-3">
             <div className="flex flex-wrap items-center gap-2">
-              <FilterSelect name="area" label="Area" className="w-[170px]" value={f.area} options={[{ value: "", label: "All areas" }, ...AUDIT_AREAS.map((a) => ({ value: a, label: auditAreaLabel[a] }))]} />
+              <FilterSelect name="area" label="Area" className="w-[170px]" clear={["page"]} value={f.area} options={[{ value: "", label: "All areas" }, ...AUDIT_AREAS.map((a) => ({ value: a, label: auditAreaLabel[a] }))]} />
               <SearchBox value={f.q} placeholder="Search who or what" className="min-w-0 flex-1" />
             </div>
           </Card>
@@ -86,6 +92,12 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
             ))
           )}
           <p className="mt-2 text-center text-[12px] text-muted">Records are read-only and kept permanently.</p>
+          {d.total > 0 && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <FilterSelect name="size" label="Entries per page" value={String(d.size)} clear={["page"]} options={[10, 15, 20].map((n) => ({ value: String(n), label: `${n} entries` }))} />
+              <Pager page={d.page} pageSize={d.size} total={d.total} href={(p) => `/admin/audit${qs({ ...f, size: d.size, page: p === 1 ? "" : p })}`} />
+            </div>
+          )}
         </div>
         <div className="grid content-start gap-3">
           <section className={cx("rounded-[20px] p-5", "bg-ink text-white")}>

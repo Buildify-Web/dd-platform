@@ -11,8 +11,8 @@ export const metadata: Metadata = { title: "Dashboard" };
 type Dash = {
   greeting: string;
   dateLabel: string;
-  next: { key: string; label: string; inMinutes: number; started: boolean; time: string; room: string | null; students: number } | null;
-  classes: { key: string; label: string; time: string | null; students: number; attendanceDone: boolean; updateDone: boolean; past: boolean }[];
+  next: { key: string; label: string; inMinutes: number; started: boolean; time: string; room: string | null; students: number; session: "DAY" | "MORNING" | "EVENING" } | null;
+  classes: { key: string; label: string; time: string | null; students: number; session: "DAY" | "MORNING" | "EVENING"; attendanceDone: boolean; updateDone: boolean; past: boolean }[];
   scheduled: boolean;
   totals: { classes: number; students: number };
   todo: { label: string; done: boolean; href: string }[];
@@ -67,7 +67,7 @@ export default async function StaffDashboard() {
         )}
         {d.classes.length > 0 && (
           <div className="flex flex-wrap gap-2">
-            <Link href={`/staff/attendance${d.next ? `?class=${encodeURIComponent(d.next.key)}` : ""}`} className={btn.sun}>
+            <Link href={`/staff/attendance${d.next ? `?class=${encodeURIComponent(d.next.key)}&session=${d.next.session}` : ""}`} className={btn.sun}>
               Mark attendance
             </Link>
             <Link href={`/staff/class-updates${d.next ? `?class=${encodeURIComponent(d.next.key)}` : ""}`} className="inline-flex h-11 shrink-0 items-center rounded-full border border-white/30 px-5 text-[14px] whitespace-nowrap text-white transition-colors hover:border-white/70">
@@ -91,7 +91,7 @@ export default async function StaffDashboard() {
                     <span className="block text-[12px] text-muted">{plural(c.students, "student")}</span>
                   </span>
                   <span className="flex gap-2">
-                    <Chip done={c.attendanceDone} label="Attendance" href={`/staff/attendance?class=${encodeURIComponent(c.key)}`} />
+                    <Chip done={c.attendanceDone} label="Attendance" href={`/staff/attendance?class=${encodeURIComponent(c.key)}&session=${c.session}`} />
                     <Chip done={c.updateDone} label="Update" href={`/staff/class-updates?class=${encodeURIComponent(c.key)}`} />
                   </span>
                 </li>
