@@ -1,5 +1,6 @@
 import type { SessionPortal, User } from "@dd/db";
-import { AUTH_ERRORS, portalForRole, type AuthUser, type Portal } from "@dd/shared/auth";
+import { AUTH_ERRORS, portalForRole, type AuthUser, type LoginPortal } from "@dd/shared/auth";
+import { PARENT_MESSAGES } from "@dd/shared/parent";
 import { env } from "../../config/env";
 import {
   dummyPasswordHash,
@@ -15,13 +16,26 @@ import { logger } from "../../lib/logger";
 import { maskEmail } from "../../lib/mask";
 import type { ClientContext } from "../../middleware/client-context";
 import { sendEmail } from "../../services/email";
-import { accountInviteEmail, passwordChangedEmail, passwordResetEmail } from "../../services/email/templates";
+import { accountInviteEmail, parentInviteEmail, passwordChangedEmail, passwordResetEmail } from "../../services/email/templates";
 import { recordAuthEvent } from "./events";
 import { limits, unknownEmailFailures } from "./limits";
-import { createSession, sessionEndsAt } from "./sessions";
+import { createSession, revokeAllSessions, sessionEndsAt } from "./sessions";
 
 const MIN = 60_000;
-const toPortalEnum = (p: Portal): SessionPortal => (p === "admin" ? "ADMIN" : "STAFF");
+const toPortalEnum = (p: LoginPortal): SessionPortal => (p === "admin" ? "ADMIN" : p === "staff" ? "STAFF" : "PARENT");
+
+/** Where a password email sends the user to sign in. Parents sign in through the app, so they get no web link. */
+const webSignInUrl = (portal: LoginPortal) => (portal === "parent" ? undefined : `${env().PORTAL_URL}/login/${portal}`);
+
+/** Why a sign-in was refused because it came through the wrong portal. */
+const wrongPortalMessage = (allowed: LoginPortal): string =>
+  allowed === "parent"
+    ? PARENT_MESSAGES.signInInApp
+    : allowed === "staff"
+      ? "This account doesn't have admin access. Sign in through the staff portal."
+      : allowed === "admin"
+        ? "This is an admin account. Sign in through the admin portal."
+        : "Staff and admin accounts sign in through the web portal, not the app.";
 
 /** The sign-in email. Only accounts with a login have one: a roster teacher gets one when given a login. */
 export const emailOf = (u: { email: string | null }): string => {
@@ -95,7 +109,7 @@ function lockRemaining(user: User): number {
 // ─────────────────────────────── Sign in ───────────────────────────────
 
 export async function login(
-  input: { email: string; password: string; portal: Portal; rememberMe: boolean },
+  input: { email: string; password: string; portal: LoginPortal; rememberMe: boolean },
   ctx: ClientContext,
 ) {
   const portal = toPortalEnum(input.portal);
@@ -149,14 +163,7 @@ export async function login(
   const allowedPortal = portalForRole(user.role);
   if (allowedPortal !== input.portal) {
     await recordAuthEvent("LOGIN_FAILED", ctx, { userId: user.id, email: user.email, portal, reason: "WRONG_PORTAL" });
-    throw new HttpError(
-      403,
-      AUTH_ERRORS.WRONG_PORTAL,
-      allowedPortal === "staff"
-        ? "This account doesn't have admin access. Sign in through the staff portal."
-        : "This is an admin account. Sign in through the admin portal.",
-      { portal: allowedPortal },
-    );
+    throw new HttpError(403, AUTH_ERRORS.WRONG_PORTAL, wrongPortalMessage(allowedPortal), { portal: allowedPortal });
   }
 
   const { token, session } = await createSession(user, portal, input.rememberMe, ctx);
@@ -271,7 +278,7 @@ export async function completeActivation(input: { ticket: string; password: stri
   await recordAuthEvent("ACTIVATION_COMPLETED", ctx, { userId: user.id, email: user.email });
 
   const portal = portalForRole(user.role);
-  void sendEmail(passwordChangedEmail({ to: emailOf(user), name: user.name, at: now, activated: true, signInUrl: `${env().PORTAL_URL}/login/${portal}` }));
+  void sendEmail(passwordChangedEmail({ to: emailOf(user), name: user.name, at: now, activated: true, forApp: portal === "parent", signInUrl: webSignInUrl(portal) }));
   return { email: user.email, portal };
 }
 
@@ -344,7 +351,9 @@ export async function issueTemporaryPassword(user: User, ctx: ClientContext, opt
   ]);
   await recordAuthEvent(opts.resent ? "ACTIVATION_RESENT" : "ACCOUNT_INVITED", ctx, { userId: user.id, email: user.email });
   const sent = await sendEmail(
-    accountInviteEmail({ to: emailOf(user), name: user.name, role: user.role, temporaryPassword, expiresAt, activateUrl: `${e.PORTAL_URL}/activate`, resent: opts.resent }),
+    user.role === "PARENT"
+      ? parentInviteEmail({ to: emailOf(user), name: user.name, temporaryPassword, expiresAt, resent: opts.resent })
+      : accountInviteEmail({ to: emailOf(user), name: user.name, role: user.role, temporaryPassword, expiresAt, activateUrl: `${e.PORTAL_URL}/activate`, resent: opts.resent }),
   );
   return { temporaryPassword, expiresAt, sent };
 }
@@ -367,19 +376,7 @@ export async function resetPassword(input: { token: string; password: string }, 
   const { user } = token;
   const e = env();
 
-  // "Choose something you haven't used here before": current + last N passwords.
-  const history = await db().passwordHistory.findMany({
-    where: { userId: user.id },
-    orderBy: { createdAt: "desc" },
-    take: e.PASSWORD_HISTORY_COUNT,
-    select: { passwordHash: true },
-  });
-  const previous = [user.passwordHash, ...history.map((h) => h.passwordHash)].filter((h): h is string => !!h);
-  for (const old of new Set(previous)) {
-    if (await verifyPassword(old, input.password)) {
-      throw new HttpError(400, AUTH_ERRORS.PASSWORD_REUSED, "You've used this password here before. Choose a new one.");
-    }
-  }
+  await assertNotReused(user, input.password);
 
   const passwordHash = await hashPassword(input.password);
   const now = new Date();
@@ -393,8 +390,56 @@ export async function resetPassword(input: { token: string; password: string }, 
   await recordAuthEvent("PASSWORD_RESET_COMPLETED", ctx, { userId: user.id, email: user.email, reason: `SESSIONS_REVOKED_${revoked.count}` });
 
   const portal = portalForRole(user.role);
-  void sendEmail(passwordChangedEmail({ to: emailOf(user), name: user.name, at: now, activated: false, signInUrl: `${e.PORTAL_URL}/login/${portal}` }));
+  void sendEmail(passwordChangedEmail({ to: emailOf(user), name: user.name, at: now, activated: false, forApp: portal === "parent", signInUrl: webSignInUrl(portal) }));
   return { email: user.email, portal, sessionsSignedOut: revoked.count };
+}
+
+/** "Choose something you haven't used here before": the current password and the last N passwords are refused. */
+async function assertNotReused(user: User, password: string) {
+  const history = await db().passwordHistory.findMany({
+    where: { userId: user.id },
+    orderBy: { createdAt: "desc" },
+    take: env().PASSWORD_HISTORY_COUNT,
+    select: { passwordHash: true },
+  });
+  const previous = [user.passwordHash, ...history.map((h) => h.passwordHash)].filter((h): h is string => !!h);
+  for (const old of new Set(previous)) {
+    if (await verifyPassword(old, password)) {
+      throw new HttpError(400, AUTH_ERRORS.PASSWORD_REUSED, "You've used this password here before. Choose a new one.");
+    }
+  }
+}
+
+/**
+ * Signed-in change (Settings). The current password must be right; wrong tries count toward the
+ * account lock, like sign-in. Every other session is signed out; the session making the change stays.
+ */
+export async function changePassword(
+  input: { currentPassword: string; newPassword: string },
+  who: { userId: string; sessionId: string; portal: SessionPortal },
+  ctx: ClientContext,
+) {
+  const user = await db().user.findUniqueOrThrow({ where: { id: who.userId } });
+  const locked = lockRemaining(user);
+  if (locked) throw accountLocked(locked);
+
+  if (!user.passwordHash || !(await verifyPassword(user.passwordHash, input.currentPassword))) {
+    const failure = await registerFailure(user, ctx, who.portal, "BAD_CURRENT_PASSWORD");
+    if (failure.code === AUTH_ERRORS.ACCOUNT_LOCKED) throw failure;
+    throw new HttpError(401, AUTH_ERRORS.WRONG_PASSWORD, "Your current password is incorrect.");
+  }
+
+  await assertNotReused(user, input.newPassword);
+
+  const passwordHash = await hashPassword(input.newPassword);
+  const now = new Date();
+  await db().$transaction([
+    db().user.update({ where: { id: user.id }, data: { passwordHash, passwordChangedAt: now, failedLoginCount: 0, lockedUntil: null } }),
+    db().passwordHistory.create({ data: { userId: user.id, passwordHash } }),
+  ]);
+  await trimPasswordHistory(user.id, env().PASSWORD_HISTORY_COUNT);
+  const signedOut = await revokeAllSessions(user.id, "PASSWORD_CHANGED", who.sessionId);
+  await recordAuthEvent("PASSWORD_CHANGED", ctx, { userId: user.id, email: user.email, portal: who.portal, reason: `OTHER_SESSIONS_REVOKED_${signedOut}` });
 }
 
 async function trimPasswordHistory(userId: string, keep: number) {

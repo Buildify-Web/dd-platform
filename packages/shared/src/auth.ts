@@ -5,15 +5,24 @@ import * as z from "zod";
  * validate identically. Change a rule here, never in one app only.
  */
 
-/** The two web portals. Parents and students use the mobile app, not the web portal. */
+/** The two web portals. Parents use the mobile app, not the web portal. */
 export const PORTALS = ["admin", "staff"] as const;
 export type Portal = (typeof PORTALS)[number];
+
+/** Where a sign-in is made: the two web portals, or the parent mobile app. */
+export const LOGIN_PORTALS = [...PORTALS, "parent"] as const;
+export type LoginPortal = (typeof LOGIN_PORTALS)[number];
 
 /** Account roles that can sign in to the web portal. */
 export const STAFF_ROLES = ["ADMIN", "STAFF"] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
-export const portalForRole = (role: StaffRole): Portal => (role === "ADMIN" ? "admin" : "staff");
+/** Every account role. PARENT accounts sign in only through the parent app. */
+export const ACCOUNT_ROLES = [...STAFF_ROLES, "PARENT"] as const;
+export type AccountRole = (typeof ACCOUNT_ROLES)[number];
+
+/** The sign-in portal an account belongs to. Parents sign in through the mobile app ("parent"). */
+export const portalForRole = (role: AccountRole): LoginPortal => (role === "ADMIN" ? "admin" : role === "STAFF" ? "staff" : "parent");
 
 export const EMAIL_MAX = 254;
 export const PASSWORD_MIN = 8;
@@ -69,6 +78,7 @@ export const AUTH_ERRORS = {
   TOKEN_INVALID: "TOKEN_INVALID",
   TEMP_PASSWORD_EXPIRED: "TEMP_PASSWORD_EXPIRED",
   PASSWORD_REUSED: "PASSWORD_REUSED",
+  WRONG_PASSWORD: "WRONG_PASSWORD",
   INTERNAL: "INTERNAL_ERROR",
 } as const;
 export type AuthErrorCode = (typeof AUTH_ERRORS)[keyof typeof AUTH_ERRORS];
@@ -78,7 +88,7 @@ export type AuthUser = {
   id: string;
   email: string;
   name: string;
-  role: StaffRole;
+  role: AccountRole;
   isMainAdmin: boolean;
 };
 

@@ -1,5 +1,5 @@
 import "server-only";
-import { AUTH_ERRORS, type AuthUser, type Portal, type StaffRole } from "@dd/shared/auth";
+import { AUTH_ERRORS, type AccountRole, type AuthUser, type Portal, type StaffRole } from "@dd/shared/auth";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
@@ -28,7 +28,8 @@ export const getSession = cache(async (): Promise<SessionState> => {
   return { status: "signed-out" };
 });
 
-export const dashboardPath = (role: StaffRole) => (role === "ADMIN" ? "/admin" : "/staff");
+/** Parents have no web dashboard (they use the app), so a parent is sent to the 403 page. */
+export const dashboardPath = (role: AccountRole) => (role === "ADMIN" ? "/admin" : role === "STAFF" ? "/staff" : "/denied");
 
 /**
  * Guard for every signed-in page. Server-side, on every request:

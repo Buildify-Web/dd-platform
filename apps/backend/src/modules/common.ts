@@ -1,10 +1,21 @@
-import { GRADES, gradeLabel, type Grade } from "@dd/shared/domain";
+import { GRADES, gradeLabel, hasTwoSessions, type Grade } from "@dd/shared/domain";
 import * as z from "zod";
+import { badRequest } from "../lib/errors";
 import { zId } from "../middleware/validate";
 
 /** Shared request schemas and presenters for the portal modules. */
 export const zGrade = z.enum(GRADES, { error: "Choose a grade." });
 export const zSubject = z.string().trim().max(60).default("");
+
+/** The session a class item is for: DAY below Grade 9, MORNING or EVENING from Grade 9 (CLAUDE.md 5.2). */
+export const zSession = z.enum(["DAY", "MORNING", "EVENING"]).default("DAY");
+
+/** Refuses a session that does not exist for the grade. */
+export function assertSessionFits(grade: Grade, session: "DAY" | "MORNING" | "EVENING") {
+  if (hasTwoSessions(grade) !== (session !== "DAY")) {
+    throw badRequest("That session does not apply to this grade.", { session: hasTwoSessions(grade) ? "Pick morning or evening." : "Use the whole day." });
+  }
+}
 
 /** A class reference in a body or query: grade + course (+ subject). */
 export const zClass = z.object({ grade: zGrade, courseId: zId, subject: zSubject });

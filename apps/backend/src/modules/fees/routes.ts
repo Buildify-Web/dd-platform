@@ -75,6 +75,8 @@ feesRouter.get("/", async (req, res) => {
       partial: all.filter((r) => r.status === "PARTIAL").length,
       unpaid: all.filter((r) => r.status === "UNPAID").length,
       notAllocated: all.filter((r) => r.status === "NOT_ALLOCATED").length,
+      /** Students with any balance left this month (partial or unpaid). */
+      pendingStudents: all.filter((r) => balanceOf(r) > 0).length,
     },
     total,
     page: q.page,
@@ -403,6 +405,8 @@ paymentsRouter.get("/:id", async (req, res) => {
   const records = await db().feeRecord.findMany({ where: { studentId: p.studentId }, orderBy: { month: "desc" }, take: 12 });
   const open = records.filter((r) => balanceOf(r) > 0);
   const suggested = p.recordId ?? [...open].sort((x, y) => x.month.localeCompare(y.month))[0]?.id ?? records[0]?.id ?? null;
+  // The fee month this payment is for (the one applied, or the suggested one) and what is still owed for it.
+  const target = p.record ?? records.find((r) => r.id === suggested) ?? null;
   res.json({
     payment: {
       id: p.id,
@@ -417,6 +421,8 @@ paymentsRouter.get("/:id", async (req, res) => {
       screenshotFileId: p.screenshotFileId,
       note: p.note,
       balanceBefore: open.reduce((t, r) => t + balanceOf(r), 0),
+      feeMonth: target ? monthLabel(target.month) : null,
+      feeMonthBalance: target ? balanceOf(target) : null,
     },
     applyOptions: records.map((r) => ({ id: r.id, label: `${monthLabel(r.month)} · balance ${formatINR(balanceOf(r))}`, balance: balanceOf(r) })),
     suggestedRecordId: suggested,

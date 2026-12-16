@@ -48,6 +48,7 @@ export function PostUpdateForm({ cls, parents }: { cls: ClassOpt; parents?: numb
         <p className="text-[12.5px] text-muted">
           Goes to {count} parent{count === 1 ? "" : "s"} in {studentId ? students.find((s) => s.id === studentId)?.name : cls.label}
         </p>
+        {!studentId && <p className="text-[12px] text-muted">One class update per day. Posting again today replaces it.</p>}
         <button type="submit" className={btn.dark} disabled={pending || !text.trim()}>
           {pending && <span className="spinner" />}
           Post update

@@ -4,7 +4,8 @@ import { dbDate, greeting, hhmmToMinutes, istMinutes, istTime, istWeekday, short
 import { db } from "../../lib/db";
 import { actor, adminOnly, authenticate, requireRole } from "../../middleware/auth";
 import { balanceOf, ensureMonth } from "../../services/fees";
-import { classStudentsWhere, teacherClasses, teacherStudentCount, type ClassInfo } from "../../services/scope";
+import { classMarkedOn, daySummary } from "../../services/attendance";
+import { classKey, classStudentsWhere, teacherClasses, teacherStudentCount, type ClassInfo } from "../../services/scope";
 import { getSettings } from "../../services/settings";
 
 /** /v1/dashboard/admin and /v1/dashboard/staff: the two home screens. */
@@ -20,7 +21,7 @@ dashboardRouter.get("/admin", ...adminOnly, async (req, res) => {
   const s = await getSettings();
   const [active, attendance, regs, enrol, leave, papers, payments, records, recent, competitions, unknownCards, enquiries] = await Promise.all([
     db().student.count({ where: { status: "ACTIVE" } }),
-    db().attendanceRecord.groupBy({ by: ["session", "status"], where: { date: today }, _count: { _all: true } }),
+    daySummary(today),
     db().registration.count({ where: { status: { in: ["PENDING", "INFO_REQUESTED"] } } }),
     db().enrolmentChange.count({ where: { status: "PENDING" } }),
     db().leaveRequest.count({ where: { status: "PENDING" } }),
@@ -32,9 +33,7 @@ dashboardRouter.get("/admin", ...adminOnly, async (req, res) => {
     db().rfidScan.groupBy({ by: ["cardUid"], where: { result: "UNKNOWN", resolvedAt: null } }).then((g) => g.length),
     db().enquiry.count({ where: { status: "NEW" } }),
   ]);
-  const count = (session: string | null, status: string) => attendance.filter((r) => (!session || r.session === session) && r.status === status).reduce((t, r) => t + r._count._all, 0);
-  const marked = attendance.filter((r) => r.status !== "NA").reduce((t, r) => t + r._count._all, 0);
-  const present = count(null, "PRESENT");
+  const { present, marked } = attendance;
   const due = records.reduce((t, r) => t + r.totalDue, 0);
   const collected = records.reduce((t, r) => t + r.paid, 0);
 
@@ -43,8 +42,7 @@ dashboardRouter.get("/admin", ...adminOnly, async (req, res) => {
   const notMarked: string[] = [];
   for (const c of classes) {
     if (!(await db().student.count({ where: classStudentsWhere(c, c.staffId) }))) continue;
-    const any = await db().attendanceRecord.count({ where: { date: today, student: classStudentsWhere(c, c.staffId) } });
-    if (!any) notMarked.push(`${gradeLabel(c.grade)} · ${c.subject || c.course.name} (${c.staff.name.split(" ")[0]})`);
+    if (!(await classMarkedOn(c, today))) notMarked.push(`${gradeLabel(c.grade)} · ${c.subject || c.course.name} (${c.staff.name.split(" ")[0]})`);
   }
 
   res.json({
@@ -52,7 +50,7 @@ dashboardRouter.get("/admin", ...adminOnly, async (req, res) => {
     dateLabel: dateLabel(),
     kpis: {
       active,
-      attendance: { present, marked, rate: marked ? Math.round((present / marked) * 100) : null, absent: count(null, "ABSENT"), leave: count(null, "LEAVE") },
+      attendance: { present, marked, rate: marked ? Math.round((present / marked) * 100) : null, absent: attendance.absent, leave: attendance.leave },
       approvals: regs + enrol + leave,
       payments,
       outstanding: records.reduce((t, r) => t + balanceOf(r), 0),
@@ -60,7 +58,6 @@ dashboardRouter.get("/admin", ...adminOnly, async (req, res) => {
       due,
       monthLabel: monthLabel(month),
     },
-    sessions: (["MORNING", "EVENING", "DAY"] as const).map((x) => ({ session: x, present: count(x, "PRESENT"), absent: count(x, "ABSENT"), leave: count(x, "LEAVE") })),
     attention: [
       { key: "registrations", label: "Registrations to review", count: regs, href: "/admin/approvals?tab=students" },
       { key: "enrolment", label: "Course changes to approve", count: enrol, href: "/admin/approvals?tab=enrolment" },
@@ -91,7 +88,8 @@ dashboardRouter.get("/staff", authenticate, requireRole("STAFF", "ADMIN"), async
   const rows = [];
   for (const c of list) {
     const [attendance, update] = await Promise.all([
-      db().attendanceRecord.count({ where: { date: today, student: classStudentsWhere({ grade: c.grade, courseId: c.courseId }, a.id) } }),
+      // Marked when a mark exists for this class at one of its start times today.
+      db().attendanceRecord.count({ where: { date: today, classKey: classKey(c), classStart: { in: todayOf(c).map((s) => s.startTime) } } }),
       db().classUpdate.count({ where: { date: today, grade: c.grade, courseId: c.courseId, ...(c.subject ? { subject: c.subject } : {}) } }),
     ]);
     const blocks = todayOf(c);

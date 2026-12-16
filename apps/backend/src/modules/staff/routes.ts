@@ -12,7 +12,8 @@ import { actor, adminOnly } from "../../middleware/auth";
 import { idParam, parseBody, parseQuery, zId, zSearch, zTime } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { applyRows, currentRows, diffRows, flattenSelections, teachingCatalog, toSelections, validateRows } from "../../services/teaching";
-import { assignedStudentsWhere, classKey, classStudentsWhere, staffClasses, teacherAttendanceGroups } from "../../services/scope";
+import { classMarkedOn } from "../../services/attendance";
+import { assignedStudentsWhere, classKey, classStudentsWhere, staffClasses } from "../../services/scope";
 import { assertNoClashes, assertSlotTimes, rowLabel } from "../../services/timetable";
 import { issueTemporaryPassword, processPasswordHelp } from "../auth/service";
 import { revokeAllSessions } from "../auth/sessions";
@@ -28,12 +29,11 @@ staffRouter.use(adminOnly);
 /** Did this teacher mark attendance today for every class they have today (or any class)? */
 async function attendanceDoneToday(staffId: string) {
   const today = dbDate(todayIst());
-  // Attendance is taken per course, for the teacher's students in it (the same students the attendance sheet lists).
-  const groups = await teacherAttendanceGroups(staffId);
-  if (!groups.length) return null;
-  for (const g of groups) {
-    const marked = await db().attendanceRecord.count({ where: { date: today, student: classStudentsWhere({ grade: g.grade, courseId: g.courseId }, staffId) } });
-    if (!marked) return false;
+  // Attendance is taken per class, for the teacher's students in it (the same students the attendance sheet lists).
+  const classes = await staffClasses(staffId);
+  if (!classes.length) return null;
+  for (const c of classes) {
+    if (!(await classMarkedOn(c, today))) return false;
   }
   return true;
 }

@@ -113,7 +113,7 @@ describe.skipIf(!enabled)("roster import, fees and tutor access (database)", () 
     expect(oneToOne.totalDue).toBe(0);
     expect((await db().feeCharge.findFirstOrThrow({ where: { recordId: oneToOne.id, type: "COURSE" } })).detail).toBe("No hours registered yet");
     const charge = await db().feeCharge.findFirstOrThrow({ where: { record: { studentId: child2, month } } });
-    expect(charge.detail).toBe("3 subjects × ₹1,000");
+    expect(charge.detail).toBe("3 subjects × ₹1,000 · English, Maths, Science");
   });
 
   it("serves the public course catalogue without a login", async () => {
@@ -153,8 +153,8 @@ describe.skipIf(!enabled)("roster import, fees and tutor access (database)", () 
 
     const mine = await request(app).get("/v1/students/mine").set("authorization", `Bearer ${staffToken}`);
     expect(mine.status).toBe(200);
-    const subjectClasses = mine.body.classes.filter((c: { key: string }) => c.key.startsWith("subject|"));
-    const seen = subjectClasses.flatMap((c: { students: { name: string }[] }) => c.students.map((s) => s.name));
+    // Subjects with a timetable class are listed under that class; each group still holds only this teacher's students.
+    const seen = mine.body.classes.flatMap((c: { students: { name: string }[] }) => c.students.map((s) => s.name));
     expect(seen).toEqual(expect.arrayContaining(["Test Child One", "Test Child Four"]));
     expect(seen).not.toContain("Test Child Two");
 
@@ -190,22 +190,22 @@ describe.skipIf(!enabled)("roster import, fees and tutor access (database)", () 
 
   it("bills one-to-one courses by the hours registered per subject", async () => {
     const delta = (await db().user.findFirstOrThrow({ where: { name: "Delta", role: "STAFF" } })).id;
-    // English 6 hours with Gamma, Maths 4 hours with Delta: 10 hours × ₹500.
+    // Science 6 hours with Gamma, Maths 4 hours with Delta: 10 hours × ₹500. (Grade 9 offers Maths, Science, Physics, Chemistry, Biology.)
     const res = await request(app)
       .put(`/v1/students/${child3}/subjects`)
       .set("authorization", `Bearer ${adminToken}`)
-      .send({ subjects: [{ subject: "English", staffId: gamma, hoursPerMonth: 6 }, { subject: "Maths", staffId: delta, hoursPerMonth: 4 }] });
+      .send({ subjects: [{ subject: "Science", staffId: gamma, hoursPerMonth: 6 }, { subject: "Maths", staffId: delta, hoursPerMonth: 4 }] });
     expect(res.status).toBe(200);
     const enrol = await db().enrolment.findFirstOrThrow({ where: { studentId: child3, endedAt: null } });
     expect(enrol.units).toBe(10);
     const record = await db().feeRecord.findUniqueOrThrow({ where: { studentId_month: { studentId: child3, month: monthKey() } } });
     expect(record.totalDue).toBe(5000);
-    expect((await db().feeCharge.findFirstOrThrow({ where: { recordId: record.id, type: "COURSE" } })).detail).toBe("10 hours × ₹500");
+    expect((await db().feeCharge.findFirstOrThrow({ where: { recordId: record.id, type: "COURSE" } })).detail).toBe("10 hours × ₹500 · Science, Maths");
 
     const bad = await request(app)
       .put(`/v1/students/${child3}/subjects`)
       .set("authorization", `Bearer ${adminToken}`)
-      .send({ subjects: [{ subject: "English", staffId: gamma, hoursPerMonth: 2.5 }] });
+      .send({ subjects: [{ subject: "Science", staffId: gamma, hoursPerMonth: 2.5 }] });
     expect(bad.status).toBe(400);
   });
 
@@ -221,7 +221,7 @@ describe.skipIf(!enabled)("roster import, fees and tutor access (database)", () 
     const record = await db().feeRecord.findUniqueOrThrow({ where: { studentId_month: { studentId: child2, month: monthKey() } } });
     expect(record.totalDue).toBe(2000);
     const charge = await db().feeCharge.findFirstOrThrow({ where: { recordId: record.id, type: "COURSE" } });
-    expect(charge.detail).toBe("2 subjects × ₹1,000");
+    expect(charge.detail).toBe("2 subjects × ₹1,000 · English, Maths");
   });
 
   it("saves the board from the student form and rejects an unknown board", async () => {

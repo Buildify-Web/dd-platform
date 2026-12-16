@@ -1,4 +1,4 @@
-import { ageOn, attendanceStatusLabel, boardLabel, formatINR, genderLabel, isGender, learningModeLabel, monthKey, sessionLabel, sessionTypeLabel, type AttendanceSession, type AttendanceStatus, subjectsOfGrade, type FeeStatus } from "@dd/shared/domain";
+import { ageOn, attendanceStatusLabel, boardLabel, clockLabel, formatINR, genderLabel, isGender, learningModeLabel, monthKey, sessionTypeLabel, type AttendanceStatus, subjectsOfGrade, type FeeStatus } from "@dd/shared/domain";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BackLink, btn, Card, cx, Empty, LinkTabs, Pill, StatCard, Table, td, th } from "@/components/ui/kit";
@@ -153,31 +153,37 @@ function FeesTab({ id, outstanding, status }: { id: string; outstanding: number;
 
 const statusTone = { PRESENT: "green", ABSENT: "red", LEAVE: "sun", NA: "grey" } as const;
 
+/** Day-by-day attendance for the last 30 days: every class on each day, with its start time and mark. */
 async function AttendanceTab({ id }: { id: string }) {
-  const d = await api<{ month: string; rows: { date: string; session: AttendanceSession; status: AttendanceStatus; source: string; late: boolean; markedByName: string | null }[] }>(`/v1/students/${id}/attendance`);
-  if (!d.rows.length) return <Empty title="No attendance marked this month yet" />;
+  type Day = { date: string; rows: { label: string; classStart: string | null; status: AttendanceStatus; source: string; late: boolean; markedByName: string | null }[] };
+  const d = await api<{ days: Day[] }>(`/v1/attendance/student/${id}`);
+  if (!d.days.length) return <Empty title="No attendance marked in the last 30 days" />;
   return (
     <Table>
       <thead>
         <tr>
           <th className={th}>Date</th>
-          <th className={th}>Session</th>
+          <th className={th}>Class</th>
+          <th className={th}>Start</th>
           <th className={th}>Status</th>
           <th className={th}>Source</th>
         </tr>
       </thead>
       <tbody>
-        {d.rows.map((r) => (
-          <tr key={`${r.date}${r.session}`}>
-            <td className={td}>{r.date}</td>
-            <td className={td}>{sessionLabel(r.session)}</td>
-            <td className={td}>
-              <Pill tone={statusTone[r.status]}>{attendanceStatusLabel[r.status]}</Pill>
-              {r.late && <Pill tone="blue" className="ml-1.5">Late</Pill>}
-            </td>
-            <td className={cx(td, "text-ink-soft")}>{r.source === "RFID" ? "RFID" : r.source === "LEAVE" ? "Leave approved" : `Manual · ${r.markedByName ?? "—"}`}</td>
-          </tr>
-        ))}
+        {d.days.flatMap((day) =>
+          day.rows.map((r, i) => (
+            <tr key={`${day.date}-${i}`}>
+              <td className={td}>{i === 0 ? day.date : ""}</td>
+              <td className={td}>{r.label}</td>
+              <td className={td}>{r.classStart ? clockLabel(r.classStart) : "—"}</td>
+              <td className={td}>
+                <Pill tone={statusTone[r.status]}>{attendanceStatusLabel[r.status]}</Pill>
+                {r.late && <Pill tone="blue" className="ml-1.5">Late</Pill>}
+              </td>
+              <td className={cx(td, "text-ink-soft")}>{r.source === "RFID" ? "RFID" : r.source === "LEAVE" ? "Leave approved" : `Manual · ${r.markedByName ?? "—"}`}</td>
+            </tr>
+          )),
+        )}
       </tbody>
     </Table>
   );

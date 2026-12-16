@@ -174,7 +174,8 @@ pnpm is installed via corepack/npm (`npm i -g pnpm` if missing).
 ### Grades and course rules (scope §5)
 - Grades: **Pre-KG, LKG, UKG, Grade 1 … Grade 12**.
 - **Below Grade 8 (Pre-KG–8):** Regular tuition; Maths Olympiad / Science Olympiad; Spell Bee; **Phonics only for Pre-KG–Grade 2** (disabled above Grade 2).
-- **Grades 9–10:** Regular tuition Maths & Science (**mandatory, enabled by default**); Tamil; English; Social.
+- **Grade 9:** Maths & Science (**mandatory, enabled by default**); Physics; Chemistry; Biology. Tamil, English and Social are not offered to Grade 9 for now; they can be added later from the webapp (the course list is set there).
+- **Grade 10:** Maths & Science (**mandatory, enabled by default**); Tamil; English; Social.
 - **Grades 11–12:** Maths, Physics, Chemistry, Computer Science, Commerce, Accounts, Applied Maths, Economics.
 - Attendance: **below Grade 8 → one entry per day**; **Grade 9+ → morning and evening sessions**. (The scope does not say how Grade 8 is handled; confirm with the client.)
 - Assignments exist **only for Grades 9–12**.
@@ -201,7 +202,7 @@ Pages: Home, Courses (reflects configured courses and grades), Tutors (`/about-t
 
 ### 6.2 Web admin portal — `apps/webapp` (next to build)
 - **Platform:** secure auth plus RBAC; account activation, password reset, and credentials emailed securely; file uploads with access-controlled downloads; email notifications; search, filters and date-range reports; **CSV and Excel export**; **audit history** (admin actions, fee changes, marks updates, attendance corrections); responsive UI.
-- **Registration approval:** review and edit parent/student and staff registrations, then approve or reject. On approval, the student becomes **Active** and the username and password are emailed.
+- **Registration approval:** review and edit parent/student and staff registrations, then approve or reject. On approval, the student becomes **Active**. The parent gets a **PARENT** login for the Dynamic Donalds app (new account: temporary password emailed; existing parent login: the child is added to it; an email used by an admin or staff account gets no parent login). The parent gets an in-app notification. Staff approval emails the username and temporary password.
 - **Students:** view and edit at any time; Active/Inactive rule (§5); manage enrolments; **approve parent enrolment changes** (new enrolments and deregistrations) before they take effect.
 - **Staff:** approve registrations; **assign each teacher to grade + course**. Teachers see only students that match their assignments.
 - **Attendance:** dashboard; date-range reports by student, class/grade, or teacher; manual entries plus Availo RFID entries (teachers and students); **absentee alert to admin right after each session ends**.
@@ -787,7 +788,7 @@ Verified in this build: all admin and staff routes return 200 with no error boun
 ### 10.10 Open items (client input or later work)
 - **Real students and staff:** the client's roster was imported in Nov 2026 (§10.11). Tutor logins and tutor details are still to come. The dev seed still must not run against a production database.
 - **Grade 8 attendance:** the scope doesn't say whether it's one entry per day or two sessions. The code treats Grade 8 as one "Day" session. Confirm with the client.
-- **Parent sign-in and app API:** the mobile app needs parent auth (the `PARENT` portal in `SessionPortal` is not yet added). Registration intake, signed file links and the public content feed exist; enrolment-change intake exists as `createEnrolmentChange()` in `approvals/routes.ts` but has no parent-facing route yet.
+- **Parent app API:** parent accounts (`User.role = PARENT`, linked to children through `StudentParent`) sign in with `POST /v1/auth/login` and `portal: "parent"`. The web portal refuses them with `WRONG_PORTAL` ("Parents sign in with the Dynamic Donalds app."). `GET /v1/parent/children` and `GET /v1/parent/notifications` exist. Still to build: parent-facing enrolment-change intake (`createEnrolmentChange()` in `approvals/routes.ts` has no parent route yet), homework and leave submissions from the app, and per-parent read state for notifications (rows are per child today). Shared parent types and messages live in `packages/shared/src/parent.ts`.
 - **RFID hardware:** the Availo model, firmware and protocol must be verified before the device integration is final (scope §6.4). The `/v1/rfid/device/*` contract is a placeholder until then.
 - **Worker and Redis:** jobs run in the backend process. Move them to `apps/worker` (with Redis locks) before running more than one instance. Rate limits are in memory (§9.7).
 - **File storage:** uploads go to local disk (`UPLOAD_DIR`). Mount a volume in Docker, or move to object storage (then update `services/files.ts`).

@@ -101,6 +101,42 @@ export function accountInviteEmail(args: {
   return { to: { email: args.to, name }, subject: args.resent ? "Your new Dynamic Donalds login details" : "Your Dynamic Donalds portal login details", html, text, tag: "auth-invite" };
 }
 
+/** Login details for a parent, sent when the child's registration is approved. Activation is in the app. */
+export function parentInviteEmail(args: { to: string; name: string; temporaryPassword: string; expiresAt: Date; resent?: boolean }): EmailMessage {
+  const { name, temporaryPassword, expiresAt } = args;
+  const heading = args.resent ? "Your new login details" : "Your Dynamic Donalds parent login";
+  const intro = args.resent
+    ? "Here are new login details for the Dynamic Donalds app. Any earlier temporary password no longer works."
+    : "Your child's registration is approved. Use the details below to activate your login in the Dynamic Donalds app, then choose your own password.";
+  const html = layout({
+    preheader: "Your username and temporary password for the Dynamic Donalds app.",
+    heading,
+    body:
+      p(`Hi ${esc(name)},`) +
+      p(intro) +
+      detailRows([
+        ["Username (email)", args.to],
+        ["Temporary password", temporaryPassword],
+        ["Valid until", fmtDateTime(expiresAt)],
+      ]) +
+      p(`Open the Dynamic Donalds app, choose Activate account and enter these details.`) +
+      p(`The temporary password works once. Don't share it with anyone.`),
+  });
+  const text = [
+    `Hi ${name},`,
+    "",
+    intro,
+    "",
+    `Username (email): ${args.to}`,
+    `Temporary password: ${temporaryPassword}`,
+    `Valid until: ${fmtDateTime(expiresAt)}`,
+    "",
+    "Open the Dynamic Donalds app, choose Activate account and enter these details.",
+    "The temporary password works once. Don't share it with anyone.",
+  ].join("\n");
+  return { to: { email: args.to, name }, subject: args.resent ? "Your new Dynamic Donalds app login" : "Your Dynamic Donalds app login details", html, text, tag: "parent-invite" };
+}
+
 /** Password reset link (single use, short expiry). */
 export function passwordResetEmail(args: { to: string; name: string; resetUrl: string; expiresInMinutes: number }): EmailMessage {
   const html = layout({
@@ -124,21 +160,24 @@ export function passwordResetEmail(args: { to: string; name: string; resetUrl: s
 }
 
 /** Security notice after a password is set (activation) or changed (reset). */
-export function passwordChangedEmail(args: { to: string; name: string; at: Date; activated: boolean; signInUrl: string }): EmailMessage {
+export function passwordChangedEmail(args: { to: string; name: string; at: Date; activated: boolean; signInUrl?: string; forApp?: boolean }): EmailMessage {
   const heading = args.activated ? "Your account is active" : "Your password was changed";
+  const account = args.forApp ? "Dynamic Donalds app account" : "Dynamic Donalds portal account";
   const first = args.activated
-    ? `Your Dynamic Donalds portal account is now active. You set your password on ${fmtDateTime(args.at)}.`
-    : `The password for your Dynamic Donalds portal account was changed on ${fmtDateTime(args.at)}. For your safety, every other signed-in device was signed out.`;
+    ? `Your ${account} is now active. You set your password on ${fmtDateTime(args.at)}.`
+    : `The password for your ${account} was changed on ${fmtDateTime(args.at)}. For your safety, every other signed-in device was signed out.`;
+  const signIn = args.signInUrl ? button(args.signInUrl, "Sign in") : p(`Sign in with the Dynamic Donalds app.`);
   const html = layout({
     preheader: heading,
     heading,
     body:
       p(`Hi ${esc(args.name)},`) +
       p(esc(first)) +
-      button(args.signInUrl, "Sign in") +
+      signIn +
       p(`If this wasn't you, reset your password straight away and tell the admin.`),
   });
-  const text = [`Hi ${args.name},`, "", first, "", `Sign in: ${args.signInUrl}`, "", "If this wasn't you, reset your password straight away and tell the admin."].join("\n");
+  const signInLine = args.signInUrl ? `Sign in: ${args.signInUrl}` : "Sign in with the Dynamic Donalds app.";
+  const text = [`Hi ${args.name},`, "", first, "", signInLine, "", "If this wasn't you, reset your password straight away and tell the admin."].join("\n");
   return { to: { email: args.to, name: args.name }, subject: args.activated ? "Your Dynamic Donalds account is active" : "Your Dynamic Donalds password was changed", html, text, tag: "auth-password-changed" };
 }
 

@@ -431,6 +431,8 @@ competitionsRouter.get("/:id/registrations", async (req, res) => {
       events: r.subCompetitionIds.map((s) => subs.get(s) ?? "—"),
       transport: r.transport,
       total: r.total,
+      status: r.status.toLowerCase(),
+      decisionNote: r.decisionNote,
       at: r.createdAt,
     })),
   });

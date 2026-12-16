@@ -3,7 +3,7 @@ import express, { Router } from "express";
 import * as z from "zod";
 import { db } from "../../lib/db";
 import { forbidden, notFound } from "../../lib/errors";
-import { actor, portalUser, type Actor } from "../../middleware/auth";
+import { actor, authenticate, portalUser, requireRole, type Actor } from "../../middleware/auth";
 import { idParam, parseQuery } from "../../middleware/validate";
 import { MAX_UPLOAD_BYTES, openFile, saveUpload, signFileToken, verifyFileToken } from "../../services/files";
 import { assertClassAccess, assertStudentAccess } from "../../services/scope";
@@ -16,10 +16,13 @@ import { assertClassAccess, assertStudentAccess } from "../../services/scope";
 export const filesRouter = Router();
 
 const STAFF_UPLOADS: FilePurpose[] = ["AVATAR", "HOMEWORK", "ASSIGNMENT", "QUESTION_PAPER", "ANNOUNCEMENT"];
+/** What a parent may upload: a homework photo and a payment screenshot (CLAUDE.md 5.4, 5.8). */
+const PARENT_UPLOADS: FilePurpose[] = ["HOMEWORK", "PAYMENT_PROOF"];
 
 filesRouter.post(
   "/",
-  ...portalUser,
+  authenticate,
+  requireRole("ADMIN", "STAFF", "PARENT"),
   express.raw({ type: () => true, limit: MAX_UPLOAD_BYTES + 1024 }),
   async (req, res) => {
     const a = actor(req);
@@ -27,7 +30,9 @@ filesRouter.post(
       z.object({ purpose: z.enum(["AVATAR", "STUDENT_PHOTO", "HOMEWORK", "ASSIGNMENT", "QUESTION_PAPER", "PAYMENT_PROOF", "ANNOUNCEMENT", "GALLERY", "ACHIEVEMENT"]) }),
       req.query,
     );
-    if (!a.isAdmin && !STAFF_UPLOADS.includes(purpose)) throw forbidden();
+    // Parents get only their own list; staff keep the staff list; admin may upload anything.
+    const allowed = a.role === "PARENT" ? PARENT_UPLOADS.includes(purpose) : a.isAdmin || STAFF_UPLOADS.includes(purpose);
+    if (!allowed) throw forbidden();
     const name = decodeURIComponent(req.get("x-file-name") ?? "").slice(0, 200);
     const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
     const file = await saveUpload(body, purpose, name, a.id);

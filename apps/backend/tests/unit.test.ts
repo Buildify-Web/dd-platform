@@ -97,6 +97,7 @@ describe("helpers", () => {
       expect(e.details?.fields).toMatchObject({ email: "Enter a valid email address.", password: "Enter your password." });
     }
     expect(() => parseBody(loginBody, { email: "a@b.co", password: "x", portal: "admin", role: "ADMIN" })).toThrow(HttpError);
-    expect(() => parseBody(loginBody, { email: "a@b.co", password: "x", portal: "parent" })).toThrow(HttpError);
+    expect(() => parseBody(loginBody, { email: "a@b.co", password: "x", portal: "student" })).toThrow(HttpError);
+    expect(parseBody(loginBody, { email: "a@b.co", password: "x", portal: "parent" }).portal).toBe("parent");
   });
 });

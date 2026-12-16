@@ -15,8 +15,7 @@ type Attendance = {
   range: { label: string };
   threshold: number;
   average: number | null;
-  morning: { rate: number | null; checkIns: number };
-  evening: { rate: number | null; checkIns: number };
+  classes: { classKey: string; label: string; rate: number | null; checkIns: number; marks: number }[];
   belowCount: number;
   byGrade: { grade: string; label: string; rate: number }[];
   below: { studentId: string; name: string; grade: string; present: number; absent: number; rate: number }[];
@@ -92,8 +91,7 @@ async function AttendanceReport({ q }: { q: string }) {
     <>
       <StatGrid>
         <StatCard tone="green" label="Average attendance" value={pct(d.average)} sub={d.range.label} />
-        <StatCard label="Morning session" value={pct(d.morning.rate)} sub={`${d.morning.checkIns.toLocaleString("en-IN")} check-ins`} />
-        <StatCard label="Evening session" value={pct(d.evening.rate)} sub={`${d.evening.checkIns.toLocaleString("en-IN")} check-ins`} />
+        <StatCard label="Classes" value={d.classes.length} sub="with marks in this range" />
         <StatCard tone="sun" label={`Below ${d.threshold}%`} value={d.belowCount} sub="students flagged" />
       </StatGrid>
       <Card title="Attendance by grade" action={<span className="text-[12px] text-muted">RFID + manual</span>} className="mb-3">
@@ -111,6 +109,34 @@ async function AttendanceReport({ q }: { q: string }) {
           </div>
         )}
         <div className="h-7" />
+      </Card>
+      <Card title="By class" pad={false} className="mb-3">
+        {d.classes.length === 0 ? (
+          <Empty title="No class marks in this range" />
+        ) : (
+          <div className="px-4 sm:px-5">
+            <Table>
+              <thead>
+                <tr>
+                  <th className={th}>Class</th>
+                  <th className={`${th} text-right`}>Marks</th>
+                  <th className={`${th} text-right`}>Present</th>
+                  <th className={th}>Rate</th>
+                </tr>
+              </thead>
+              <tbody>
+                {d.classes.map((c) => (
+                  <tr key={c.classKey}>
+                    <td className={td}>{c.label}</td>
+                    <td className={`${td} text-right tabular-nums`}>{c.marks}</td>
+                    <td className={`${td} text-right tabular-nums`}>{c.checkIns}</td>
+                    <td className={`${td} tabular-nums`}>{pct(c.rate)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
+        )}
       </Card>
       <Card title="Students below threshold" pad={false}>
         {d.below.length === 0 ? (

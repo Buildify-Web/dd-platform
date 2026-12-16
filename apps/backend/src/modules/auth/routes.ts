@@ -4,6 +4,7 @@ import { parseBody } from "../../middleware/validate";
 import { recordAuthEvent } from "./events";
 import {
   activateBody,
+  changePasswordBody,
   completeActivationBody,
   forgotBody,
   loginBody,
@@ -45,7 +46,7 @@ authRouter.get("/me", authenticate, (req, res) => {
   res.json({
     user: auth.publicUser(user),
     session: {
-      portal: session.portal === "ADMIN" ? "admin" : "staff",
+      portal: session.portal === "ADMIN" ? "admin" : session.portal === "STAFF" ? "staff" : "parent",
       expiresAt: sessionEndsAt(session).toISOString(),
       absoluteExpiresAt: session.expiresAt.toISOString(),
       idleTimeoutMinutes: session.idleTimeoutMinutes,
@@ -66,6 +67,13 @@ authRouter.post("/activation/complete", async (req, res) => {
 });
 
 // ── Forgot / reset password (also "Request new" activation details) ──
+/** Signed-in password change. Keeps this session; signs out the others. */
+authRouter.post("/password/change", authenticate, async (req, res) => {
+  const { user, session } = req.auth!;
+  await auth.changePassword(parseBody(changePasswordBody, req.body), { userId: user.id, sessionId: session.id, portal: session.portal }, req.ctx);
+  res.status(204).end();
+});
+
 authRouter.post("/password/forgot", (req, res) => {
   const { email } = parseBody(forgotBody, req.body);
   res.status(202).json(auth.requestPasswordHelp(email, req.ctx));

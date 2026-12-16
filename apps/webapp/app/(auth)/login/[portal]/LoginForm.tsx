@@ -1,6 +1,7 @@
 "use client";
 
 import { AUTH_ERRORS, emailSchema, type Portal } from "@dd/shared/auth";
+import { PARENT_MESSAGES } from "@dd/shared/parent";
 import Link from "next/link";
 import { useActionState, useState } from "react";
 import { Field, PasswordField, SubmitButton } from "@/components/auth/fields";
@@ -126,6 +127,8 @@ function LoginError({ error, portal }: { error: FormError; portal: Portal }) {
         </p>
       );
     case AUTH_ERRORS.WRONG_PORTAL:
+      // Parents have no web sign-in: the app is the only place they sign in.
+      if (error.portal === "parent") return <p>{PARENT_MESSAGES.signInInApp}</p>;
       return (
         <p>
           {error.message}{" "}

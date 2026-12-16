@@ -9,6 +9,7 @@ import { parseFormat, sendTable } from "../../lib/export";
 import { adminOnly } from "../../middleware/auth";
 import { parseQuery, zDate } from "../../middleware/validate";
 import { balanceOf } from "../../services/fees";
+import { parseClassKey } from "../../services/attendance";
 import { getSettings } from "../../services/settings";
 import { zGrade, zOptionalId } from "../common";
 
@@ -40,15 +41,25 @@ async function attendanceReport(q: z.infer<typeof rangeQuery>) {
     ...(q.grade ? { grade: q.grade } : {}),
     ...(q.courseId ? { enrolments: { some: { courseId: q.courseId, endedAt: null } } } : {}),
   };
+  // Rates count class marks (one per student, per class, per day). Gate taps and leave are whole-day records and are not counted twice.
   const records = await db().attendanceRecord.findMany({
-    where: { date: { gte: dbDate(q.from), lte: dbDate(q.to) }, status: { not: "NA" }, student: studentWhere },
-    select: { studentId: true, session: true, status: true, source: true, student: { select: { name: true, grade: true, code: true } } },
+    where: { date: { gte: dbDate(q.from), lte: dbDate(q.to) }, classKey: { not: "" }, status: { in: ["PRESENT", "ABSENT", "LEAVE"] }, student: studentWhere },
+    select: { studentId: true, classKey: true, status: true, source: true, student: { select: { name: true, grade: true, code: true } } },
   });
   const rate = (rs: typeof records) => (rs.length ? Math.round((rs.filter((r) => r.status === "PRESENT").length / rs.length) * 1000) / 10 : null);
-  const session = (x: "MORNING" | "EVENING") => {
-    const rs = records.filter((r) => r.session === x);
-    return { rate: rate(rs), checkIns: rs.filter((r) => r.status === "PRESENT").length };
+  const classKeys = [...new Set(records.map((r) => r.classKey))];
+  const parts = classKeys.map((k) => parseClassKey(k)).filter((p): p is NonNullable<typeof p> => !!p);
+  const courseNames = new Map((await db().course.findMany({ where: { id: { in: [...new Set(parts.map((p) => p.courseId))] } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
+  const classLabel = (key: string) => {
+    const p = parseClassKey(key);
+    return p ? `${gradeShort(p.grade)} · ${p.subject || courseNames.get(p.courseId) || ""}`.trim() : key;
   };
+  const classes = classKeys
+    .map((key) => {
+      const rs = records.filter((r) => r.classKey === key);
+      return { classKey: key, label: classLabel(key), rate: rate(rs), checkIns: rs.filter((r) => r.status === "PRESENT").length, marks: rs.length };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
   const perStudent = new Map<string, { name: string; code: string; grade: (typeof records)[number]["student"]["grade"]; present: number; absent: number; leave: number }>();
   for (const r of records) {
     const x = perStudent.get(r.studentId) ?? { name: r.student.name, code: r.student.code, grade: r.student.grade, present: 0, absent: 0, leave: 0 };
@@ -68,8 +79,7 @@ async function attendanceReport(q: z.infer<typeof rangeQuery>) {
     range: { from: q.from, to: q.to, label: `${shortDate(dbDate(q.from))}–${shortDate(dbDate(q.to))}` },
     threshold: s.attendanceThreshold,
     average: rate(records),
-    morning: session("MORNING"),
-    evening: session("EVENING"),
+    classes,
     belowCount: below.length,
     byGrade,
     below: below.slice(0, 50),

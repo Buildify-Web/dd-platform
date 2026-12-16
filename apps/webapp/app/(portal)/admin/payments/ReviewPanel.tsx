@@ -20,6 +20,9 @@ export type PaymentDetail = {
   screenshotFileId: string | null;
   note: string | null;
   balanceBefore: number;
+  /** The fee month this payment is for, and what is still owed for that month. */
+  feeMonth: string | null;
+  feeMonthBalance: number | null;
 };
 
 /** Right panel: screenshot, details, "Apply to", note, Reject / Verify & mark paid. */
@@ -35,7 +38,9 @@ export function ReviewPanel({ p, options, suggested }: { p: PaymentDetail; optio
     ["Method", paymentMethodLabel[p.method]],
     ["UTR / reference", p.reference ?? "—"],
     ["Amount", formatINR(p.amount)],
-    ["Balance before", <span key="b" className="font-semibold">{formatINR(p.balanceBefore)}</span>],
+    ["Fee month", p.feeMonth ?? "—"],
+    ["Balance for that month", <span key="m" className="font-semibold">{p.feeMonthBalance === null ? "—" : formatINR(p.feeMonthBalance)}</span>],
+    ["Balance, all months", <span key="b" className="font-semibold">{formatINR(p.balanceBefore)}</span>],
   ];
   return (
     <Card title="Review payment" action={<Pill tone={p.status === "PENDING" ? "sun" : p.status === "VERIFIED" ? "green" : "red"}>{p.status === "PENDING" ? "Pending" : p.status === "VERIFIED" ? "Verified" : "Rejected"}</Pill>} className="self-start">

@@ -1,6 +1,7 @@
 "use server";
 
 import { AUTH_ERRORS } from "@dd/shared/auth";
+import type { ParentAccountOutcome } from "@dd/shared/parent";
 import { refresh } from "next/cache";
 import { cookies } from "next/headers";
 import { backend, type Method } from "./backend";
@@ -104,7 +105,7 @@ export async function requestLeave(body: { fromDate: string; toDate: string; rea
 
 // ── Approvals ──
 export async function approveRegistration(rid: string, data: Record<string, unknown>, photoFileId?: string) {
-  return call<{ studentId?: string; staffId?: string }>("POST", `/v1/approvals/registrations/${id(rid)}/approve`, { data, ...(photoFileId ? { photoFileId: id(photoFileId) } : {}) });
+  return call<{ studentId?: string; staffId?: string; parentAccount?: ParentAccountOutcome }>("POST", `/v1/approvals/registrations/${id(rid)}/approve`, { data, ...(photoFileId ? { photoFileId: id(photoFileId) } : {}) });
 }
 export async function requestRegistrationInfo(rid: string, note: string) {
   return call("POST", `/v1/approvals/registrations/${id(rid)}/request-info`, { note });
@@ -118,6 +119,10 @@ export async function rejectRegistration(rid: string, note: string) {
 }
 export async function createRegistration(body: { type: "STUDENT" | "STAFF"; data: Record<string, unknown> }) {
   return call<{ id: string; code: string }>("POST", "/v1/approvals/registrations", body);
+}
+/** Competition sign-up from a parent: approving adds its total to that month's fee. Decline sends the note back. */
+export async function decideCompetitionSignup(sid: string, approve: boolean, note: string) {
+  return call("POST", `/v1/approvals/competitions/${id(sid)}/${approve ? "approve" : "decline"}`, note ? { note } : {});
 }
 export async function decideEnrolmentChange(cid: string, approve: boolean, note: string) {
   return call("POST", `/v1/approvals/enrolment/${id(cid)}/${approve ? "approve" : "reject"}`, note ? { note } : {});
@@ -211,7 +216,7 @@ export async function deleteCompetition(cid: string) {
 }
 
 // ── Teaching ──
-export async function saveAttendance(body: { date: string; grade: string; courseId?: string; session: string; entries: { studentId: string; status: string }[] }) {
+export async function saveAttendance(body: { date: string; grade: string; courseId?: string; subject: string; start: string; entries: { studentId: string; status: "PRESENT" | "ABSENT" }[] }) {
   return call<{ saved: number; corrections: number }>("PUT", "/v1/attendance/sheet", body);
 }
 export async function createHomework(body: Record<string, unknown>) {
@@ -246,6 +251,12 @@ export async function deactivatePaper(pid: string) {
 }
 export async function deletePaper(pid: string) {
   return call("DELETE", `/v1/question-papers/${id(pid)}`);
+}
+export async function purgePaper(pid: string) {
+  return call("DELETE", `/v1/question-papers/${id(pid)}/permanent`);
+}
+export async function setAssignmentDue(aid: string, dueOn: string | null) {
+  return call("PATCH", `/v1/assignments/${id(aid)}`, { dueOn });
 }
 export async function createTest(body: Record<string, unknown>) {
   return call<{ id: string }>("POST", "/v1/tests", body);

@@ -14,6 +14,9 @@ import { ensureRecord, monthlyTotalFor, syncEnrolmentUnits } from "../../service
 import { checkSubjectPicks } from "../courses/subject-picks";
 import { monthKey } from "@dd/shared/domain";
 import { issueTemporaryPassword } from "../auth/service";
+import { PARENT_MESSAGES, parentOutcomeMessage } from "@dd/shared/parent";
+import { notifyParents } from "../../services/notify";
+import { attachParentAccount } from "./parent-account";
 import { staffRegistrationData, studentRegistrationData, type StaffRegistrationData, type StudentRegistrationData } from "./schemas";
 
 const issuesOf = (r: Registration, data: unknown) => {
@@ -190,8 +193,17 @@ export async function approveRegistration(req: Request, id: string, edits: Recor
       before: r.data,
       after: { ...d, sessionType, code: student.code },
     });
-    // Parent login for the mobile app is issued when parent sign-in ships (see CLAUDE.md §10).
-    void sendEmail(
+    // The parent gets an app login (or the child is added to their existing one), then an in-app notice.
+    const parentAccount = await attachParentAccount(req, student.id, { email: d.email ?? "", name: d.fatherName || d.motherName || "" });
+    await notifyParents([student.id], { category: "APPROVALS", title: PARENT_MESSAGES.registrationApprovedTitle, body: PARENT_MESSAGES.registrationApprovedBody(student.name) });
+    const loginLine =
+      parentAccount === "CREATED"
+        ? "Login details for the Dynamic Donalds app have been sent to this email in a separate message."
+        : parentAccount === "LINKED"
+          ? "Your existing Dynamic Donalds app login now includes this child."
+          : null;
+    if (d.email)
+      void sendEmail(
       noticeEmail({
         to: d.email,
         name: d.fatherName || d.motherName,
@@ -199,7 +211,7 @@ export async function approveRegistration(req: Request, id: string, edits: Recor
         heading: "Registration approved",
         paragraphs: [
           `Welcome to Dynamic Donalds! ${student.name}'s registration for ${gradeLabel(student.grade)} has been approved.`,
-          "Your login details for the Dynamic Donalds parent app will be sent to this email address.",
+          ...(loginLine ? [loginLine] : []),
         ],
         rows: [
           ["Admission no.", student.code],
@@ -209,7 +221,7 @@ export async function approveRegistration(req: Request, id: string, edits: Recor
         tag: "registration-approved",
       }),
     );
-    return { status: "APPROVED", studentId: student.id };
+    return { status: "APPROVED", studentId: student.id, parentAccount, parentAccountMessage: parentOutcomeMessage[parentAccount] };
   }
 
   // Staff

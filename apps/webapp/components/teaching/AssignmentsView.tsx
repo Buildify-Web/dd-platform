@@ -4,7 +4,7 @@ import { api } from "@/lib/api";
 import { classOptions, getMeta } from "@/lib/portal";
 import { AssignmentRowActions, NewAssignment } from "./AssignmentsClient";
 
-type Row = { id: string; title: string; classLabel: string; student: string | null; when: string; fileId: string; fileType: "PDF" | "DOC" | "IMG"; opened: number; total: number; teacher: string };
+type Row = { id: string; title: string; classLabel: string; student: string | null; when: string; dueOn: string | null; fileId: string; fileType: "PDF" | "DOC" | "IMG"; opened: number; total: number; teacher: string };
 
 const tile = { PDF: "bg-danger-tint text-danger-ink", DOC: "bg-info-tint text-info-ink", IMG: "bg-ok-tint text-brand-deep" };
 
@@ -46,6 +46,7 @@ export async function AssignmentsView({ portal }: { portal: "admin" | "staff" })
                     <span className="block truncate text-[12px] text-muted">
                       {r.classLabel}
                       {r.student ? ` · ${r.student}` : ""} · {r.when}
+                      {r.dueOn ? ` · Due ${r.dueOn}` : " · No due date"}
                       {portal === "admin" ? ` · ${r.teacher}` : ""}
                     </span>
                   </span>
@@ -55,7 +56,7 @@ export async function AssignmentsView({ portal }: { portal: "admin" | "staff" })
                     </span>
                     <span className="block text-[11.5px] text-muted">opened</span>
                   </span>
-                  <AssignmentRowActions id={r.id} fileId={r.fileId} title={r.title} admin={portal === "admin"} />
+                  <AssignmentRowActions id={r.id} fileId={r.fileId} title={r.title} admin={portal === "admin"} due={r.dueOn} />
                 </li>
               ))}
             </ul>

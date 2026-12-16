@@ -11,6 +11,7 @@ import { idParam, parseBody, parseQuery } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { notifyAdmins, notifyUsers } from "../../services/notify";
 import { applyRows, currentRows, diffRows, storedRows, teachingCatalog, validateRows, type TeachingRow } from "../../services/teaching";
+import { decideCompetitionSignup } from "./competitions";
 import { decideEnrolmentChange, decideLeave, getEnrolmentChange, leaveDays } from "./enrolment";
 import { approveRegistration, getRegistration, rejectRegistration, requestMoreInfo } from "./registrations";
 import { approveBody, decisionBody, publicRegistrationBody, requestInfoBody, staffLeaveBody } from "./schemas";
@@ -24,7 +25,7 @@ export const approvalsRouter = Router();
 approvalsRouter.use(adminOnly);
 
 const listQuery = z.object({
-  tab: z.enum(["students", "staff", "enrolment", "leave", "teaching"]).default("students"),
+  tab: z.enum(["students", "staff", "enrolment", "leave", "teaching", "competitions"]).default("students"),
   status: z.enum(["pending", "decided"]).default("pending"),
 });
 
@@ -32,12 +33,13 @@ approvalsRouter.get("/", async (req, res) => {
   const { tab, status } = parseQuery(listQuery, req.query);
   const open = ["PENDING", "INFO_REQUESTED"] as const;
   const regStatus = status === "pending" ? { in: [...open] } : { in: ["APPROVED", "REJECTED"] as ("APPROVED" | "REJECTED")[] };
-  const [students, staff, enrolment, leave, teaching] = await Promise.all([
+  const [students, staff, enrolment, leave, teaching, competitions] = await Promise.all([
     db().registration.count({ where: { type: "STUDENT", status: { in: [...open] } } }),
     db().registration.count({ where: { type: "STAFF", status: { in: [...open] } } }),
     db().enrolmentChange.count({ where: { status: "PENDING" } }),
     db().leaveRequest.count({ where: { status: "PENDING" } }),
     db().teachingChangeRequest.count({ where: { status: "PENDING" } }),
+    db().competitionRegistration.count({ where: { status: "PENDING" } }),
   ]);
   let items: unknown[] = [];
   if (tab === "students" || tab === "staff") {
@@ -101,6 +103,32 @@ approvalsRouter.get("/", async (req, res) => {
       ].join(", "),
       grade: gradeLabel(r.student.grade),
     }));
+  } else if (tab === "competitions") {
+    const rows = await db().competitionRegistration.findMany({
+      where: status === "pending" ? { status: "PENDING" } : { status: { in: ["APPROVED", "DECLINED"] } },
+      include: {
+        student: { select: { name: true, grade: true } },
+        competition: { select: { name: true, date: true, transportFee: true, subCompetitions: { select: { id: true, name: true } } } },
+      },
+      orderBy: { createdAt: status === "pending" ? "asc" : "desc" },
+      take: 100,
+    });
+    items = rows.map((r) => {
+      const eventNames = new Map(r.competition.subCompetitions.map((s) => [s.id, s.name]));
+      const events = r.subCompetitionIds.map((sid) => eventNames.get(sid) ?? "Event");
+      return {
+        id: r.id,
+        status: r.status,
+        submittedAt: r.createdAt,
+        name: r.student.name,
+        detail: `${r.competition.name} · ${ymd(r.competition.date)}`,
+        grade: gradeLabel(r.student.grade),
+        events,
+        transport: r.transport,
+        total: r.total,
+        decisionNote: r.decisionNote,
+      };
+    });
   } else {
     const rows = await db().leaveRequest.findMany({
       where: status === "pending" ? { status: "PENDING" } : { status: { in: ["APPROVED", "REJECTED"] } },
@@ -123,7 +151,15 @@ approvalsRouter.get("/", async (req, res) => {
       decisionNote: r.decisionNote,
     }));
   }
-  res.json({ counts: { students, staff, enrolment, leave, teaching }, items });
+  res.json({ counts: { students, staff, enrolment, leave, teaching, competitions }, items });
+});
+
+// ── Competition sign-ups (pending until the office approves) ──
+approvalsRouter.post("/competitions/:id/approve", async (req, res) => {
+  res.json(await decideCompetitionSignup(req, idParam(req.params.id, "That sign-up"), true, parseBody(decisionBody, req.body).note));
+});
+approvalsRouter.post("/competitions/:id/decline", async (req, res) => {
+  res.json(await decideCompetitionSignup(req, idParam(req.params.id, "That sign-up"), false, parseBody(decisionBody, req.body).note));
 });
 
 // ── Registrations ──

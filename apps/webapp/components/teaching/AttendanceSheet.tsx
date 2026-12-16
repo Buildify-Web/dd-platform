@@ -6,46 +6,58 @@ import { useAction } from "@/components/ui/client";
 import { Avatar, btn, Card, cx, Pill, StatCard } from "@/components/ui/kit";
 import { saveAttendance } from "@/lib/actions";
 
+/** One class (grade · course · subject) on one day, at one start time. Only Present and Absent can be chosen. */
 export type Sheet = {
   date: string;
   grade: string;
   gradeLabel: string;
   courseId: string | null;
-  session: "DAY" | "MORNING" | "EVENING";
-  sessions: ("DAY" | "MORNING" | "EVENING")[];
-  deadline: string;
-  rows: { studentId: string; name: string; rollNo: number | null; status: AttendanceStatus | null; saved: boolean; source: string; leave: string | null }[];
+  courseName: string;
+  subject: string;
+  /** The start time this sheet is for ("" when the class has no timetable that day). */
+  start: string;
+  /** Every start time the class has on this weekday. */
+  starts: string[];
+  rows: {
+    studentId: string;
+    name: string;
+    rollNo: number | null;
+    status: AttendanceStatus | null;
+    saved: boolean;
+    source: string;
+    /** "Approved leave" / "Leave applied" when the student is on leave; shown as a badge, never as a choice. */
+    leave: string | null;
+  }[];
 };
 
-const LABEL: Record<AttendanceStatus, string> = { PRESENT: "Present", ABSENT: "Absent", LEAVE: "Leave", NA: "NA" };
-const SHORT: Record<AttendanceStatus, string> = { PRESENT: "P", ABSENT: "A", LEAVE: "L", NA: "NA" };
-const ON: Record<AttendanceStatus, string> = {
-  PRESENT: "bg-brand text-white",
-  ABSENT: "bg-absent text-ink",
-  LEAVE: "bg-sun text-ink",
-  NA: "bg-ink-soft text-white",
-};
-const ON_STAFF: Record<AttendanceStatus, string> = { ...ON, ABSENT: "bg-danger text-white" };
+type Mark = "PRESENT" | "ABSENT";
 
-const fmtDeadline = (t: string) => {
-  const [h, m] = t.split(":").map(Number);
-  return `${(h ?? 0) % 12 || 12}:${String(m ?? 0).padStart(2, "0")} ${(h ?? 0) >= 12 ? "PM" : "AM"}`;
-};
+const LABEL: Record<Mark, string> = { PRESENT: "Present", ABSENT: "Absent" };
+const SHORT: Record<Mark, string> = { PRESENT: "P", ABSENT: "A" };
+const ON: Record<Mark, string> = { PRESENT: "bg-brand text-white", ABSENT: "bg-absent text-ink" };
+const ON_STAFF: Record<Mark, string> = { PRESENT: "bg-brand text-white", ABSENT: "bg-danger text-white" };
+
+/** Only a real Present or Absent mark is kept in the sheet's state. Leave and "not marked" start empty. */
+const asMark = (s: AttendanceStatus | null): Mark | null => (s === "PRESENT" || s === "ABSENT" ? s : null);
 
 /**
- * Mark attendance for one grade (+ course) and session. RFID taps and approved leave arrive
- * pre-filled; anything can be changed before saving. Only changed rows are sent; changing a
- * saved mark is a correction (audited). Parents are notified when a child is marked Absent.
+ * Mark attendance for one class at one start time. RFID taps are pre-filled Present. Approved leave shows as a
+ * badge and the student can still be marked. Only changed rows are sent. Changing a saved mark is a correction
+ * (audited). Parents are notified when a child is marked Absent.
  */
 export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; variant: "admin" | "staff"; filters?: React.ReactNode }) {
-  const initial = useMemo(() => Object.fromEntries(sheet.rows.map((r) => [r.studentId, r.status])) as Record<string, AttendanceStatus | null>, [sheet.rows]);
+  const initial = useMemo(() => Object.fromEntries(sheet.rows.map((r) => [r.studentId, asMark(r.status)])) as Record<string, Mark | null>, [sheet.rows]);
   const [marks, setMarks] = useState(initial);
   const [pending, run] = useAction();
-  const options: AttendanceStatus[] = variant === "admin" ? ["PRESENT", "ABSENT", "LEAVE", "NA"] : ["PRESENT", "ABSENT", "LEAVE"];
+  const options: Mark[] = ["PRESENT", "ABSENT"];
+  const leaveIds = useMemo(() => new Set(sheet.rows.filter((r) => r.leave).map((r) => r.studentId)), [sheet.rows]);
 
-  const count = (s: AttendanceStatus | null) => Object.values(marks).filter((v) => v === s).length;
-  const changed = sheet.rows.filter((r) => marks[r.studentId] && (marks[r.studentId] !== r.status || !r.saved));
-  const markRest = () => setMarks((m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v ?? "PRESENT"])) as typeof m);
+  const count = (s: Mark | null) => sheet.rows.filter((r) => marks[r.studentId] === s).length;
+  const onLeave = sheet.rows.filter((r) => r.leave).length;
+  const notMarked = sheet.rows.filter((r) => !marks[r.studentId] && !r.leave).length;
+  const changed = sheet.rows.filter((r) => marks[r.studentId] && (marks[r.studentId] !== asMark(r.status) || !r.saved));
+  // "Mark the rest" skips students on leave; they keep their badge.
+  const markRest = () => setMarks((m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v ?? (leaveIds.has(k) ? null : "PRESENT")])) as typeof m);
 
   const save = () =>
     run(
@@ -54,7 +66,8 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
           date: sheet.date,
           grade: sheet.grade,
           courseId: sheet.courseId ?? undefined,
-          session: sheet.session,
+          subject: sheet.subject,
+          start: sheet.start,
           entries: changed.map((r) => ({ studentId: r.studentId, status: marks[r.studentId]! })),
         }),
       { success: (d) => `Attendance saved for ${d.saved} student${d.saved === 1 ? "" : "s"}${d.corrections ? ` (${d.corrections} correction${d.corrections > 1 ? "s" : ""} logged)` : ""}.` },
@@ -72,7 +85,7 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
           onClick={() => setMarks((m) => ({ ...m, [id]: s }))}
           className={cx(
             "h-8 rounded-full text-[12.5px] transition-colors",
-            variant === "admin" ? "px-3 sm:px-3.5" : "w-11 font-medium",
+            variant === "admin" ? "px-3.5 sm:px-4" : "w-11 font-medium",
             marks[id] === s ? (variant === "admin" ? ON[s] : ON_STAFF[s]) : "text-muted hover:text-ink",
           )}
         >
@@ -88,7 +101,7 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
         <Card className="mb-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
             {filters}
-            <button type="button" className={btn.white} disabled={!count(null)} onClick={markRest}>
+            <button type="button" className={btn.white} disabled={!notMarked} onClick={markRest}>
               Mark all unmarked present
             </button>
           </div>
@@ -96,15 +109,15 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
         <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatCard tone="green" label="Present" value={count("PRESENT")} />
           <StatCard label="Absent" value={count("ABSENT")} />
-          <StatCard tone="sun" label="Leave applied" value={count("LEAVE")} />
-          <StatCard label="Not marked" value={count(null)} />
+          <StatCard tone="sun" label="On leave" value={onLeave} />
+          <StatCard label="Not marked" value={notMarked} />
         </div>
         <Card pad={false}>
           {sheet.rows.length === 0 ? (
-            <p className="p-8 text-center text-[14px] text-muted">No active students in this grade and course.</p>
+            <p className="p-8 text-center text-[14px] text-muted">No active students enrolled in this class.</p>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[720px] text-left text-[13.5px]">
+              <table className="w-full min-w-[640px] text-left text-[13.5px]">
                 <thead>
                   <tr className="text-[12px] text-muted">
                     <th className="border-b border-line px-4 py-3 font-normal sm:pl-5">Student</th>
@@ -135,7 +148,7 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
             </div>
           )}
           <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
-            <p className="text-[12.5px] text-muted">Not marked by {fmtDeadline(sheet.deadline)} → reminder to the teacher and admin.</p>
+            <p className="text-[12.5px] text-muted">Students not marked by the deadline → reminder to the teacher and admin.</p>
             <div className="flex gap-2">
               <button type="button" className={btn.white} disabled={pending || !changed.length} onClick={() => setMarks(initial)}>
                 Cancel
@@ -155,7 +168,7 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
       <Card pad={false}>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-4 sm:px-5">
           <p className="text-[12.5px] text-muted">Students who tapped their RFID card are already marked Present. Change anything before saving.</p>
-          <button type="button" onClick={markRest} className="text-[13.5px] font-medium text-brand hover:underline" disabled={!count(null)}>
+          <button type="button" onClick={markRest} className="text-[13.5px] font-medium text-brand hover:underline" disabled={!notMarked}>
             Mark the rest present
           </button>
         </div>
@@ -168,7 +181,8 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
                 <Avatar name={r.name} size={32} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-medium">{r.name}</span>
-                  <span className="block truncate text-[12px] text-muted">{r.leave && r.source === "No tap" ? r.leave : r.source}</span>
+                  <span className="block truncate text-[12px] text-muted">{r.source}</span>
+                  {r.leave && <Pill tone={r.leave === "Approved leave" ? "cream" : "blue"} className="mt-1">{r.leave}</Pill>}
                 </span>
                 {statusControl(r.studentId)}
               </li>
@@ -178,7 +192,7 @@ export function AttendanceSheet({ sheet, variant, filters }: { sheet: Sheet; var
       </Card>
       <div className="sticky bottom-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-[18px] bg-ink px-4 py-3.5 text-white shadow-[0_18px_40px_-20px_rgba(23,38,15,.7)] sm:px-5">
         <p className="text-[13.5px] text-white/80">
-          <span className="font-semibold text-white">{count("PRESENT")} present</span> · {count("ABSENT")} absent · {count("LEAVE")} leave · {count(null)} not marked
+          <span className="font-semibold text-white">{count("PRESENT")} present</span> · {count("ABSENT")} absent · {onLeave} on leave · {notMarked} not marked
         </p>
         <button type="button" className={btn.sun} disabled={pending || !changed.length} onClick={() => void save()}>
           {pending && <span className="spinner" />}

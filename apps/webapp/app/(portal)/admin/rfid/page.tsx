@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
-import { IIdCard, IMoon, ISun } from "@/components/portal/icons";
-import { ParamSegmented } from "@/components/ui/client";
+import Link from "next/link";
+import { IIdCard } from "@/components/portal/icons";
+import { FilterSelect } from "@/components/ui/client";
 import { Avatar, btn, Card, cx, Pill, type PillTone } from "@/components/ui/kit";
 import { api, param, qs, type SearchParams } from "@/lib/api";
 import { addDays } from "@/lib/date-utils";
@@ -11,10 +12,10 @@ import { AssignCardButton, LinkUnknown, ReadersMenu } from "./RfidClient";
 export const metadata: Metadata = { title: "RFID attendance" };
 
 type Overview = {
-  checkIns: { total: number; expected: number; morning: number; evening: number; repeats: number };
-  histogram: { morning: { label: string; count: number }[]; evening: { label: string; count: number }[]; peak: string | null };
+  checkIns: { total: number; expected: number; repeats: number };
+  byClass: { key: string; label: string; enrolled: number; present: number }[];
   devices: { id: string; name: string; location: string | null; online: boolean; tapsToday: number; lastTap: string; lastHeartbeat: string | null; offlineSince: string | null }[];
-  live: { session: "MORNING" | "EVENING"; taps: { id: string; time: string; name: string; detail: string; device: string; result: string }[] };
+  live: { classKey: string | null; classLabel: string | null; taps: { id: string; time: string; name: string; detail: string; classes: string[]; device: string; result: string }[] };
   unknownCards: { uid: string; at: string; device: string }[];
   coverage: { withCard: number; total: number; missing: { id: string; name: string; grade: string }[]; missingCount: number };
 };
@@ -86,13 +87,13 @@ function Reader({ d }: { d: Overview["devices"][number] }) {
 export default async function RfidPage({ searchParams }: { searchParams: SearchParams }) {
   await requireAdmin("/admin/rfid");
   const sp = await searchParams;
-  const d = await api<Overview>(`/v1/rfid/overview${qs({ session: param(sp.session) })}`);
-  const all = [...d.histogram.morning, ...d.histogram.evening];
-  const maxBar = Math.max(1, ...all.map((b) => b.count));
+  const classKey = param(sp.class);
+  const d = await api<Overview>(`/v1/rfid/overview${qs({ classKey: classKey || undefined })}`);
   const today = istDate();
   const dots = Math.min(d.coverage.total, 240);
   const scale = d.coverage.total ? dots / d.coverage.total : 1;
   const greenDots = Math.round(d.coverage.withCard * scale);
+  const classOptions = [{ value: "", label: "All classes" }, ...d.byClass.map((c) => ({ value: c.key, label: c.label }))];
 
   return (
     <>
@@ -113,57 +114,41 @@ export default async function RfidPage({ searchParams }: { searchParams: SearchP
           <Ring value={d.checkIns.total} max={d.checkIns.expected} />
           <div className="grid gap-3">
             <p className="text-[14px]">Check-ins today</p>
-            <div className="flex items-center gap-3">
-              <span className="grid size-9 place-items-center rounded-xl bg-white">
-                <ISun className="size-5" />
-              </span>
-              <p className="leading-tight">
-                <span className="block text-[18px] font-semibold tabular-nums">{d.checkIns.morning}</span>
-                <span className="text-[12px] text-ink/75">Morning</span>
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              <span className="grid size-9 place-items-center rounded-xl bg-ink text-white">
-                <IMoon className="size-5" />
-              </span>
-              <p className="leading-tight">
-                <span className="block text-[18px] font-semibold tabular-nums">{d.checkIns.evening}</span>
-                <span className="text-[12px] text-ink/75">Evening</span>
-              </p>
-            </div>
+            <p className="text-[12.5px] text-ink/75">Students with a card who have tapped in today.</p>
             <p className="text-[12px] text-ink/75">{d.checkIns.repeats} repeat taps ignored</p>
           </div>
         </section>
-        <Card title="When students arrive" action={<span className="text-[12px] text-muted">Taps per 30 minutes · today</span>}>
-          <div className="flex h-40 items-end gap-1.5 sm:gap-2" role="img" aria-label="Taps per 30 minutes today">
-            {all.map((b, i) => {
-              const morning = i < d.histogram.morning.length;
-              const strong = b.count >= maxBar * 0.6;
-              return (
-                <div key={`${b.label}${i}`} className={cx("flex h-full min-w-0 flex-1 flex-col items-center justify-end", i === d.histogram.morning.length && "ml-2 sm:ml-4")}>
-                  <span className="mb-1 text-[11px] text-ink-soft tabular-nums">{b.count || ""}</span>
-                  <span
-                    className={cx("w-full rounded-t-[10px]", morning ? (strong ? "bg-sun" : "bg-[#f9e08a]") : strong ? "bg-brand" : "bg-[#9cbf86]")}
-                    style={{ height: `${Math.max(3, (b.count / maxBar) * 100)}%` }}
-                  />
-                  <span className="mt-1.5 text-[10.5px] text-muted">{b.label}</span>
-                </div>
-              );
-            })}
-          </div>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[12px] text-muted">
-            <span className="flex gap-4">
-              <span className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full bg-sun" />
-                Morning session
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full bg-brand" />
-                Evening session
-              </span>
-            </span>
-            {d.histogram.peak && <span>Peak · {d.histogram.peak}</span>}
-          </div>
+        <Card title="Classes today" action={<span className="text-[12px] text-muted">Checked in / enrolled</span>}>
+          {d.byClass.length === 0 ? (
+            <p className="text-[13.5px] text-muted">No classes yet.</p>
+          ) : (
+            <ul className="grid max-h-80 gap-2 overflow-y-auto pr-1">
+              <li>
+                <Link href="/admin/rfid" className={cx("block rounded-xl px-3 py-2 text-[13px]", !classKey ? "bg-ink text-white" : "bg-frame")}>
+                  All classes
+                </Link>
+              </li>
+              {d.byClass.map((c) => {
+                const pct = c.enrolled ? Math.min(100, (c.present / c.enrolled) * 100) : 0;
+                const active = classKey === c.key;
+                return (
+                  <li key={c.key}>
+                    <Link href={`/admin/rfid${qs({ class: c.key })}`} className={cx("block rounded-xl px-3 py-2", active ? "bg-ink text-white" : "bg-frame hover:bg-sage")}>
+                      <span className="flex items-center justify-between gap-3 text-[13px]">
+                        <span className="min-w-0 truncate">{c.label}</span>
+                        <span className="shrink-0 tabular-nums">
+                          {c.present} / {c.enrolled}
+                        </span>
+                      </span>
+                      <span className={cx("mt-1.5 block h-1.5 overflow-hidden rounded-full", active ? "bg-white/20" : "bg-white")}>
+                        <span className={cx("block h-full rounded-full", active ? "bg-sun" : "bg-brand")} style={{ width: `${pct}%` }} />
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </Card>
       </div>
 
@@ -186,12 +171,12 @@ export default async function RfidPage({ searchParams }: { searchParams: SearchP
               Live taps <Pill tone="green">Live</Pill>
             </span>
           }
-          action={<ParamSegmented name="session" label="Session" value={d.live.session} options={[{ value: "MORNING", label: "Morning" }, { value: "EVENING", label: "Evening" }]} />}
+          action={<FilterSelect name="class" label="Class" value={classKey ?? ""} options={classOptions} />}
           pad={false}
           className="self-start"
         >
           {d.live.taps.length === 0 ? (
-            <p className="px-5 pb-6 text-[13.5px] text-muted">No taps in this session yet.</p>
+            <p className="px-5 pb-6 text-[13.5px] text-muted">{d.live.classLabel ? `No taps yet today for ${d.live.classLabel}.` : "No taps yet today."}</p>
           ) : (
             <ul className="divide-y divide-line border-t border-line">
               {d.live.taps.map((t) => {
@@ -206,7 +191,10 @@ export default async function RfidPage({ searchParams }: { searchParams: SearchP
                     <Avatar name={t.name === "Unknown card" ? "?" : t.name} size={30} tone={t.name === "Unknown card" ? "bg-cream" : undefined} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px]">{t.name}</span>
-                      <span className="block truncate text-[12px] text-muted">{t.detail}</span>
+                      <span className="block truncate text-[12px] text-muted">
+                        {t.detail}
+                        {t.classes.length > 0 && ` · ${t.classes.join(", ")}`}
+                      </span>
                     </span>
                     <span className="hidden rounded-md bg-ink px-2 py-0.5 text-[11.5px] text-sun sm:inline">{t.device}</span>
                     <Pill tone={tone}>{label}</Pill>

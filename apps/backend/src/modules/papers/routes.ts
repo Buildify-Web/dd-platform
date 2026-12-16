@@ -1,12 +1,12 @@
 import type { Grade, Prisma } from "@dd/db";
-import { assignmentsAllowed, gradeLabel } from "@dd/shared/domain";
+import { assignmentsAllowed, gradeLabel, longTextSchema } from "@dd/shared/domain";
 import { Router } from "express";
 import * as z from "zod";
 import { shortDate, todayIst, ymd, dbDate } from "../../lib/dates";
 import { db } from "../../lib/db";
 import { badRequest, conflict, forbidden, notFound } from "../../lib/errors";
 import { actor, adminOnly, portalUser } from "../../middleware/auth";
-import { idParam, parseBody, parseQuery, zId } from "../../middleware/validate";
+import { idParam, parseBody, parseQuery, zDate, zId } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { removeFile } from "../../services/files";
 import { notifyAdmins, notifyParents, notifyUsers } from "../../services/notify";
@@ -63,23 +63,47 @@ assignmentsRouter.get("/", async (req, res) => {
       total,
       teacher: r.createdBy?.name ?? "—",
       deleted: !!r.deletedAt,
+      instructions: r.instructions,
+      dueOn: r.dueOn ? ymd(r.dueOn) : null,
+      subject: r.subject,
+      grade: r.grade,
+      studentId: r.studentId,
     });
   }
   res.json({ rows: out });
 });
 
-const assignmentBody = zClass.extend({ title: z.string().trim().min(1, { error: "Add a title." }).max(120), fileId: zId, studentId: zOptionalId }).strict();
+const assignmentBody = zClass
+  .extend({
+    title: z.string().trim().min(1, { error: "Add a title." }).max(120),
+    fileId: zId,
+    studentId: zOptionalId,
+    instructions: longTextSchema.default(""),
+    dueOn: zDate.optional(),
+  })
+  .strict();
 
 assignmentsRouter.post("/", async (req, res) => {
   const a = actor(req);
   const body = parseBody(assignmentBody, req.body);
   if (!assignmentsAllowed(body.grade)) throw badRequest("Assignments are only for Grades 9–12.");
+  if (body.dueOn && body.dueOn < todayIst()) throw badRequest("The due date has already passed.", { dueOn: "Pick today or later." });
   await assertClassAccess(a, body);
   if (body.studentId) await assertStudentAccess(a, body.studentId);
   const file = await db().storedFile.findUnique({ where: { id: body.fileId } });
   if (!file || file.purpose !== "ASSIGNMENT" || (file.uploadedById !== a.id && !a.isAdmin)) throw badRequest("Upload the file again.");
   const r = await db().assignment.create({
-    data: { title: body.title, grade: body.grade, courseId: body.courseId, subject: body.subject, studentId: body.studentId ?? null, fileId: body.fileId, createdById: a.id },
+    data: {
+      title: body.title,
+      grade: body.grade,
+      courseId: body.courseId,
+      subject: body.subject,
+      studentId: body.studentId ?? null,
+      fileId: body.fileId,
+      instructions: body.instructions,
+      dueOn: body.dueOn ? dbDate(body.dueOn) : null,
+      createdById: a.id,
+    },
     include: { course: true },
   });
   const label = classLabel(r.grade, r.course.name, r.subject);
@@ -93,6 +117,29 @@ assignmentsRouter.post("/", async (req, res) => {
   res.status(201).json({ id: r.id });
 });
 
+const dueBody = z.object({ dueOn: zDate.nullable() }).strict();
+
+/** Changes an assignment's due date. The creator or admin can do it; the parent card shows the new date. */
+assignmentsRouter.patch("/:id", async (req, res) => {
+  const a = actor(req);
+  const body = parseBody(dueBody, req.body);
+  const r = await db().assignment.findUnique({ where: { id: idParam(req.params.id, "That assignment") } });
+  if (!r || r.deletedAt) throw notFound("That assignment");
+  if (!a.isAdmin && r.createdById !== a.id) throw forbidden();
+  if (body.dueOn && body.dueOn < todayIst()) throw badRequest("The due date has already passed.", { dueOn: "Pick today or later." });
+  await db().assignment.update({ where: { id: r.id }, data: { dueOn: body.dueOn ? dbDate(body.dueOn) : null } });
+  await audit(req, {
+    area: "PAPERS",
+    action: "assignment.due",
+    summary: `changed the due date of the assignment "${r.title}"`,
+    entityType: "Assignment",
+    entityId: r.id,
+    fromLabel: r.dueOn ? ymd(r.dueOn) : "No due date",
+    toLabel: body.dueOn ?? "No due date",
+  });
+  res.json({ ok: true, dueOn: body.dueOn ?? null });
+});
+
 assignmentsRouter.delete("/:id", async (req, res) => {
   const a = actor(req);
   const r = await db().assignment.findUnique({ where: { id: idParam(req.params.id, "That assignment") }, include: { course: true } });
@@ -102,6 +149,8 @@ assignmentsRouter.delete("/:id", async (req, res) => {
   await removeFile(r.fileId);
   if (a.isAdmin && r.createdById && r.createdById !== a.id)
     await notifyUsers([r.createdById], { category: "CLASSES", title: "Assignment removed", body: `Admin removed "${r.title}". Its link no longer works.` });
+  // Parents who were sent it lose access: tell them the link has stopped working.
+  await notifyParents(r.studentId ? [r.studentId] : await paperTargets(r), { category: "HOMEWORK", title: "Assignment removed", body: `"${r.title}" has been removed. Its link no longer works.` });
   await audit(req, { area: "PAPERS", action: "assignment.delete", summary: `deleted the assignment "${r.title}" (${classLabel(r.grade, r.course.name, r.subject)})`, entityType: "Assignment", entityId: r.id, fromLabel: "Shared", toLabel: "Deleted" });
   res.json({ ok: true });
 });
@@ -145,13 +194,24 @@ papersRouter.get("/", async (req, res) => {
         uploaded: `${r.uploadedBy?.name ?? "—"} · ${day}`,
         status: r.status,
         mine: r.uploadedById === a.id,
+        testName: r.title,
+        subject: r.subject,
+        grade: r.grade,
+        studentId: r.studentId,
       };
     }),
   });
 });
 
 const paperBody = z
-  .object({ title: z.string().trim().min(1, { error: "Add a title." }).max(120), grade: zGrade, courseId: zOptionalId, subject: z.string().trim().max(60).default(""), studentId: zOptionalId, fileId: zId })
+  .object({
+    title: z.string().trim().min(1, { error: "Add a title." }).max(120),
+    grade: zGrade,
+    courseId: zOptionalId,
+    subject: z.string().trim().max(60).default(""),
+    studentId: zOptionalId,
+    fileId: zId,
+  })
   .strict();
 
 papersRouter.post("/", async (req, res) => {
@@ -205,6 +265,16 @@ papersRouter.delete("/:id", async (req, res) => {
   await db().questionPaper.update({ where: { id: p.id }, data: { status: "DELETED", deletedAt: new Date(), deletedById: a.id } });
   await removeFile(p.fileId);
   await audit(req, { area: "PAPERS", action: "paper.delete", summary: `deleted the question paper "${p.title}"`, entityType: "QuestionPaper", entityId: p.id, fromLabel: p.status === "ACTIVE" ? "Active" : "Awaiting activation", toLabel: "Deleted" });
+  res.json({ ok: true });
+});
+
+/** Admin only: removes a paper that is already deleted from the list for good. Its file was removed when it was deleted. */
+papersRouter.delete("/:id/permanent", ...adminOnly, async (req, res) => {
+  const p = await db().questionPaper.findUnique({ where: { id: idParam(req.params.id, "That paper") } });
+  if (!p) throw notFound("That paper");
+  if (p.status !== "DELETED") throw badRequest("Delete the paper first, then remove it permanently.");
+  await db().questionPaper.delete({ where: { id: p.id } });
+  await audit(req, { area: "PAPERS", action: "paper.purge", summary: `permanently deleted the question paper "${p.title}"`, entityType: "QuestionPaper", entityId: p.id, fromLabel: "Deleted", toLabel: "Removed" });
   res.json({ ok: true });
 });
 

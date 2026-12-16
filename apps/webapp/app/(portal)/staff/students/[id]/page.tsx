@@ -4,7 +4,7 @@ import { Card, cx, Empty, PageHeader, Pill, Table, td, th } from "@/components/u
 import { api, param, type SearchParams } from "@/lib/api";
 import { requireStaff } from "@/lib/portal";
 import { LinkTabs } from "@/components/ui/kit";
-import { attendanceStatusLabel, gradeLabel, type AttendanceStatus, type Grade } from "@dd/shared/domain";
+import { attendanceStatusLabel, clockLabel, gradeLabel, type AttendanceStatus, type Grade } from "@dd/shared/domain";
 
 type Cell = string | number | null | undefined;
 type Row = Record<string, Cell>;
@@ -64,7 +64,7 @@ export default async function StaffStudentPage({ params, searchParams }: { param
               </div>
             </dl>
           )}
-          {tab === "attendance" && <StaffTable path={`/v1/students/${id}/attendance`} cols={["Date", "Session", "Status"]} map={(r: Row) => [r.date, r.session, attendanceStatusLabel[String(r.status) as AttendanceStatus]]} rowsKey="rows" />}
+          {tab === "attendance" && <StaffAttendance id={id} />}
           {tab === "homework" && <StaffTable path={`/v1/students/${id}/homework`} cols={["Homework", "Due", "Status"]} map={(r: Row) => [r.title, r.dueOn, r.status === "NOT_SUBMITTED" ? "Not submitted" : r.status]} rowsKey="rows" />}
           {tab === "marks" && <StaffTable path={`/v1/students/${id}/marks`} cols={["Test", "Subject", "Marks"]} map={(r: Row) => [r.test, r.subject, `${r.score} / ${r.max}`]} rowsKey="rows" />}
         </div>
@@ -76,6 +76,37 @@ export default async function StaffStudentPage({ params, searchParams }: { param
         · edits to student details are made by admin.
       </p>
     </>
+  );
+}
+
+/** Day-by-day attendance (last 30 days) with the class and its start time. */
+async function StaffAttendance({ id }: { id: string }) {
+  type Day = { date: string; rows: { label: string; classStart: string | null; status: AttendanceStatus }[] };
+  const d = await api<{ days: Day[] }>(`/v1/attendance/student/${id}`, "staff");
+  if (!d.days.length) return <Empty title="No attendance marked in the last 30 days" />;
+  return (
+    <Table>
+      <thead>
+        <tr>
+          <th className={th}>Date</th>
+          <th className={th}>Class</th>
+          <th className={th}>Start</th>
+          <th className={th}>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {d.days.flatMap((day) =>
+          day.rows.map((r, i) => (
+            <tr key={`${day.date}-${i}`}>
+              <td className={td}>{i === 0 ? day.date : ""}</td>
+              <td className={td}>{r.label}</td>
+              <td className={td}>{r.classStart ? clockLabel(r.classStart) : "—"}</td>
+              <td className={td}>{attendanceStatusLabel[r.status]}</td>
+            </tr>
+          )),
+        )}
+      </tbody>
+    </Table>
   );
 }
 

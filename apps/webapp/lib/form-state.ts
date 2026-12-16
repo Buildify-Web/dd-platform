@@ -1,4 +1,4 @@
-import type { Portal } from "@dd/shared/auth";
+import type { LoginPortal } from "@dd/shared/auth";
 
 /** What a server action hands back to its form (via useActionState). */
 export type FormError = {
@@ -6,8 +6,8 @@ export type FormError = {
   message: string;
   attemptsLeft?: number;
   lockMinutes?: number;
-  /** WRONG_PORTAL: the portal this account belongs to. */
-  portal?: Portal;
+  /** WRONG_PORTAL: where this account signs in ("parent" means the parent app). */
+  portal?: LoginPortal;
 };
 
 export type FormState = {

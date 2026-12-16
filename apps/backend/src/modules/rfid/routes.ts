@@ -12,6 +12,7 @@ import { actor, adminOnly } from "../../middleware/auth";
 import { idParam, parseBody, parseQuery, zDate, zId } from "../../middleware/validate";
 import { audit } from "../../services/audit";
 import { notifyAdmins } from "../../services/notify";
+import { allClasses, classStudentIds } from "../../services/scope";
 import { getSettings, type Settings } from "../../services/settings";
 import { zOptionalId } from "../common";
 
@@ -32,10 +33,8 @@ export function normaliseUid(raw: string): string | null {
 
 const istYmd = (at: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(at);
 
-function sessionFor(grade: Parameters<typeof hasTwoSessions>[0], at: Date, s: Settings): AttendanceSession {
-  if (!hasTwoSessions(grade)) return "DAY";
-  return istMinutes(at) < hhmmToMinutes(s.sessionSplit) ? "MORNING" : "EVENING";
-}
+/** A gate tap is whole-day attendance: it is stored as a day-level record (no class), shown as a pre-fill on every class sheet. */
+const GATE_SESSION: AttendanceSession = "DAY";
 
 function isLate(session: AttendanceSession, at: Date, s: Settings) {
   const cutoff = session === "MORNING" ? s.lateAfterMorning : session === "EVENING" ? s.lateAfterEvening : s.lateAfterDay;
@@ -63,19 +62,20 @@ export async function processTap(deviceId: string | null, uidRaw: string, at: Da
     return { result: "STAFF" as const };
   }
   const st = card.student!;
-  const session = sessionFor(st.grade, at, s);
+  const session = GATE_SESSION;
   const windowStart = new Date(at.getTime() - s.rfidDedupeMinutes * 60_000);
   const recent = await db().rfidScan.findFirst({ where: { cardUid, scannedAt: { gte: windowStart, lte: at }, result: { in: ["PRESENT", "LATE", "REPEAT"] } } });
   const date = dbDate(istYmd(at));
-  const existing = await db().attendanceRecord.findUnique({ where: { studentId_date_session: { studentId: st.id, date, session } } });
+  const whole = { studentId_date_classKey_classStart: { studentId: st.id, date, classKey: "", classStart: "" } };
+  const existing = await db().attendanceRecord.findUnique({ where: whole });
   if (recent || existing?.status === "PRESENT") {
     await save("REPEAT", { studentId: st.id, session });
     return { result: "REPEAT" as const, student: st.name };
   }
   const late = isLate(session, at, s);
   await db().attendanceRecord.upsert({
-    where: { studentId_date_session: { studentId: st.id, date, session } },
-    create: { studentId: st.id, date, session, status: "PRESENT", source: "RFID", rfidAt: at, late },
+    where: whole,
+    create: { studentId: st.id, date, session, classKey: "", classStart: "", status: "PRESENT", source: "RFID", rfidAt: at, late },
     update: { status: "PRESENT", source: "RFID", rfidAt: at, late },
   });
   await save(late ? "LATE" : "PRESENT", { studentId: st.id, session });
@@ -132,42 +132,39 @@ rfidRouter.use(adminOnly);
 
 const cardSuffix = (uid: string) => `…${uid.replace(/:/g, "").slice(-4)}`;
 
+/**
+ * Today at the gates, class by class. A gate tap is whole-day attendance, so each class is counted from its
+ * roster: enrolled students, and those who have checked in today. The live feed can be filtered to one class.
+ */
 rfidRouter.get("/overview", async (req, res) => {
-  const { session } = parseQuery(z.object({ session: z.enum(["MORNING", "EVENING"]).optional() }), req.query);
+  const { classKey } = parseQuery(z.object({ classKey: z.string().max(200).optional() }), req.query);
   const s = await getSettings();
   const today = todayIst();
   const start = istDayStart(today);
   const end = istDayStart(addDays(today, 1));
-  const split = hhmmToMinutes(s.sessionSplit);
-  const nowMin = istMinutes();
-  const liveSession = session ?? (nowMin < split ? "MORNING" : "EVENING");
 
-  const [scans, devices, students, unknown, staffCount] = await Promise.all([
+  const [scans, devices, students, unknown, staffCount, classes] = await Promise.all([
     db().rfidScan.findMany({ where: { scannedAt: { gte: start, lt: end } }, orderBy: { scannedAt: "desc" }, include: { student: { select: { name: true, grade: true } }, device: { select: { name: true } } } }),
     db().rfidDevice.findMany({ where: { disabledAt: null }, orderBy: { createdAt: "asc" } }),
     db().student.findMany({ where: { status: "ACTIVE" }, select: { id: true, name: true, grade: true, rfidCards: { where: { status: "ACTIVE" }, select: { id: true } } }, orderBy: { name: "asc" } }),
     db().rfidScan.findMany({ where: { result: "UNKNOWN", resolvedAt: null }, orderBy: { scannedAt: "desc" }, include: { device: { select: { name: true } } }, take: 200 }),
     db().user.count({ where: { role: "STAFF", rfidCards: { some: { status: "ACTIVE" } } } }),
+    allClasses(),
   ]);
   const checkins = scans.filter((x) => x.result === "PRESENT" || x.result === "LATE");
-  const inMorning = (x: { scannedAt: Date }) => istMinutes(x.scannedAt) < split;
+  const checkedIn = new Set(checkins.map((x) => x.studentId).filter((x): x is string => !!x));
   const withCard = students.filter((x) => x.rfidCards.length);
-  const expected = withCard.reduce((t, x) => t + sessionsForGrade(x.grade).length, 0);
 
-  const buckets = (from: string, to: string) => {
-    const out = [];
-    for (let m = hhmmToMinutes(from); m < hhmmToMinutes(to); m += 30) {
-      const label = `${Math.floor(m / 60) % 12 || 12}:${String(m % 60).padStart(2, "0")}`;
-      out.push({ label, count: checkins.filter((x) => istMinutes(x.scannedAt) >= m && istMinutes(x.scannedAt) < m + 30).length });
-    }
-    return out;
-  };
-  const morningBuckets = buckets(s.morningStart, s.morningEnd);
-  const eveningBuckets = buckets(s.eveningStart, s.eveningEnd);
-  const peak = (b: { label: string; count: number }[], ampm: string) => {
-    const top = [...b].sort((x, y) => y.count - x.count)[0];
-    return top && top.count ? `${top.label} ${ampm}` : null;
-  };
+  // Roster per class, and the classes each student belongs to (for labelling the live feed).
+  const rosters = await Promise.all(classes.map((c) => classStudentIds(c)));
+  const classesOf = new Map<string, string[]>();
+  const byClass = classes.map((c, i) => {
+    const ids = rosters[i] ?? [];
+    for (const id of ids) classesOf.set(id, [...(classesOf.get(id) ?? []), c.label]);
+    return { key: c.key, label: c.label, enrolled: ids.length, present: ids.filter((id) => checkedIn.has(id)).length };
+  });
+  const labelsByKey = new Map(classes.map((c) => [c.key, c.label]));
+  const rosterFor = classKey ? new Set(rosters[classes.findIndex((c) => c.key === classKey)] ?? []) : null;
 
   const offlineMs = s.rfidOfflineMinutes * 60_000;
   const unknownByCard = new Map<string, (typeof unknown)[number]>();
@@ -176,12 +173,10 @@ rfidRouter.get("/overview", async (req, res) => {
   res.json({
     checkIns: {
       total: checkins.length,
-      expected,
-      morning: checkins.filter(inMorning).length,
-      evening: checkins.filter((x) => !inMorning(x)).length,
+      expected: withCard.length,
       repeats: scans.filter((x) => x.result === "REPEAT").length,
     },
-    histogram: { morning: morningBuckets, evening: eveningBuckets, peak: [peak(morningBuckets, "AM"), peak(eveningBuckets, "PM")].filter(Boolean).join(" and ") || null },
+    byClass,
     devices: devices.map((d) => {
       const online = !!d.lastHeartbeatAt && Date.now() - d.lastHeartbeatAt.getTime() <= offlineMs;
       const lastTapMin = d.lastTapAt ? Math.round((Date.now() - d.lastTapAt.getTime()) / 60_000) : null;
@@ -197,15 +192,17 @@ rfidRouter.get("/overview", async (req, res) => {
       };
     }),
     live: {
-      session: liveSession,
+      classKey: classKey ?? null,
+      classLabel: classKey ? (labelsByKey.get(classKey) ?? null) : null,
       taps: scans
-        .filter((x) => (liveSession === "MORNING" ? inMorning(x) : !inMorning(x)))
+        .filter((x) => !rosterFor || (x.studentId !== null && rosterFor.has(x.studentId)))
         .slice(0, 12)
         .map((x) => ({
           id: x.id,
           time: istTime(x.scannedAt),
           name: x.student?.name ?? (x.result === "STAFF" ? "Staff" : x.result === "DISABLED_CARD" ? "Disabled card" : "Unknown card"),
           detail: x.student ? `${gradeLabel(x.student.grade)} · card ${cardSuffix(x.cardUid)}` : `Not linked · card ${cardSuffix(x.cardUid)}`,
+          classes: x.studentId ? (classesOf.get(x.studentId) ?? []) : [],
           device: x.device?.name.replace(/ reader$/i, "").replace(/ desk$/i, "") ?? "—",
           result: x.result,
         })),

@@ -62,6 +62,52 @@ homeworkRouter.get("/", async (req, res) => {
   });
 });
 
+/**
+ * Submissions across the teacher's classes: `to-review` (waiting for feedback) or `reviewed` (feedback given).
+ * Admin sees every class. The teacher answers with POST /submissions/:id/review.
+ */
+homeworkRouter.get("/submissions", async (req, res) => {
+  const a = actor(req);
+  const { state } = parseQuery(z.object({ state: z.enum(["to-review", "reviewed"]).default("to-review") }), req.query);
+  const where: Prisma.HomeworkSubmissionWhereInput = { status: state === "to-review" ? "SUBMITTED" : { in: ["CHECKED", "REDO"] } };
+  if (!a.isAdmin) {
+    const mine = await staffClasses(a.id);
+    where.homework = {
+      OR: mine.length ? mine.map((m) => ({ grade: m.grade, courseId: m.courseId, subject: m.subject ?? "" })) : [{ id: "00000000-0000-0000-0000-000000000000" }],
+    };
+  }
+  const rows = await db().homeworkSubmission.findMany({
+    where,
+    orderBy: { submittedAt: "desc" },
+    take: 200,
+    include: { homework: { include: { course: { select: { name: true } } } }, student: { select: { name: true } } },
+  });
+  const photos = new Map(
+    (await db().storedFile.findMany({ where: { id: { in: rows.flatMap((s) => (s.imageFileId ? [s.imageFileId] : [])) } }, select: { id: true, originalName: true } })).map(
+      (f) => [f.id, f.originalName],
+    ),
+  );
+  res.json({
+    rows: rows.map((s) => ({
+      submissionId: s.id,
+      homeworkId: s.homeworkId,
+      title: s.homework.title,
+      subject: s.homework.subject,
+      classLabel: classLabel(s.homework.grade, s.homework.course.name, s.homework.subject),
+      grade: s.homework.grade,
+      studentId: s.studentId,
+      studentName: s.student.name,
+      status: s.status,
+      text: s.text,
+      submittedType: s.imageFileId ? "Photo" : "Typed",
+      imageName: s.imageFileId ? (photos.get(s.imageFileId) ?? null) : null,
+      submittedAt: s.submittedAt,
+      feedback: s.feedback,
+      checkedAt: s.checkedAt,
+    })),
+  });
+});
+
 homeworkRouter.get("/:id", async (req, res) => {
   const a = actor(req);
   const h = await db().homework.findUnique({ where: { id: idParam(req.params.id, "That homework") }, include: { course: true } });
@@ -236,6 +282,7 @@ classUpdatesRouter.get("/", async (req, res) => {
       student: u.student?.name ?? null,
       text: u.text,
       homework: u.homework,
+      homeworkStatus: u.homeworkStatus,
       date: ymd(u.date),
       author: u.authorName,
       createdAt: u.createdAt,
@@ -243,17 +290,32 @@ classUpdatesRouter.get("/", async (req, res) => {
   });
 });
 
-const postBody = zClass.extend({ studentId: zOptionalId, text: longTextSchema.min(1, { error: "Write what you taught today." }), homework: longTextSchema.default("") }).strict();
+const postBody = zClass
+  .extend({
+    studentId: zOptionalId,
+    text: longTextSchema.min(1, { error: "Write what you taught today." }),
+    homework: longTextSchema.default(""),
+    homeworkStatus: z.enum(["GIVEN", "CHECKED", "NONE"]).default("NONE"),
+  })
+  .strict();
 
 classUpdatesRouter.post("/", async (req, res) => {
   const a = actor(req);
   const body = parseBody(postBody, req.body);
   await assertClassAccess(a, body);
   if (body.studentId) await assertStudentAccess(a, body.studentId);
-  const u = await db().classUpdate.create({
-    data: { staffId: a.id, authorName: a.name, grade: body.grade, courseId: body.courseId, subject: body.subject, studentId: body.studentId ?? null, text: body.text, homework: body.homework || null, date: dbDate(todayIst()) },
-    include: { course: true },
-  });
+  const today = dbDate(todayIst());
+  const fields = { staffId: a.id, authorName: a.name, text: body.text, homework: body.homework || null, homeworkStatus: body.homeworkStatus };
+  // One class-wide update per class per day: posting again today replaces it. Updates for one student are separate.
+  const existing = body.studentId
+    ? null
+    : await db().classUpdate.findFirst({ where: { grade: body.grade, courseId: body.courseId, subject: body.subject, date: today, studentId: null } });
+  const u = existing
+    ? await db().classUpdate.update({ where: { id: existing.id }, data: fields, include: { course: true } })
+    : await db().classUpdate.create({
+        data: { ...fields, grade: body.grade, courseId: body.courseId, subject: body.subject, studentId: body.studentId ?? null, date: today },
+        include: { course: true },
+      });
   const targets = body.studentId ? [body.studentId] : await classStudentIds(body, teacherOf(a));
   const sent = await notifyParents(targets, {
     category: "CLASSES",

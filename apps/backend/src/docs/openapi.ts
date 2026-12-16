@@ -30,7 +30,7 @@ export const openapi = {
       "`X-Client-IP` and `X-Client-User-Agent`; those two headers are ignored without a valid key.",
   },
   servers: [{ url: "/" }],
-  tags: [{ name: "Auth", description: "Sign-in, activation and password reset for admin & staff" }, { name: "System" }],
+  tags: [{ name: "Auth", description: "Sign-in, activation and password reset for admin, staff and parents" }, { name: "Parent app", description: "What the Dynamic Donalds parent app reads (PARENT accounts only)" }, { name: "System" }],
   components: {
     securitySchemes: { bearer: { type: "http", scheme: "bearer", description: "Opaque session token from /v1/auth/login" } },
     schemas: {
@@ -68,6 +68,31 @@ export const openapi = {
     },
   },
   paths: {
+    "/v1/parent/children": {
+      get: {
+        tags: ["Parent app"],
+        summary: "The children linked to the signed-in parent",
+        security: [{ bearer: [] }],
+        responses: {
+          200: ok("Children", { type: "object", properties: { children: { type: "array", items: { type: "object", properties: { id: { type: "string" }, code: { type: "string" }, name: { type: "string" }, grade: { type: "string" }, status: { type: "string", enum: ["ACTIVE", "INACTIVE"] } } } } } }),
+          401: error({ code: "UNAUTHENTICATED", message: "Sign in again." }),
+          403: error({ code: "FORBIDDEN", message: "Fees, approvals, courses and settings are managed by admin." }),
+        },
+      },
+    },
+    "/v1/parent/notifications": {
+      get: {
+        tags: ["Parent app"],
+        summary: "In-app notifications for the parent's children, newest first (up to 200)",
+        description: "Written by the portal when admin or a teacher acts: registration approval, payments, attendance, homework, marks, papers, assignments and announcements.",
+        security: [{ bearer: [] }],
+        responses: {
+          200: ok("Notifications", { type: "object", properties: { notifications: { type: "array", items: { type: "object", properties: { id: { type: "string" }, studentId: { type: "string" }, category: { type: "string" }, title: { type: "string" }, body: { type: "string" }, actionLabel: { type: "string", nullable: true }, href: { type: "string", nullable: true }, urgent: { type: "boolean" }, readAt: { type: "string", nullable: true }, createdAt: { type: "string" } } } } } }),
+          401: error({ code: "UNAUTHENTICATED", message: "Sign in again." }),
+          403: error({ code: "FORBIDDEN", message: "Fees, approvals, courses and settings are managed by admin." }),
+        },
+      },
+    },
     "/health": {
       get: { tags: ["System"], summary: "Liveness + database check", responses: { 200: { description: "OK" }, 503: { description: "Database unreachable" } } },
     },
@@ -87,7 +112,7 @@ export const openapi = {
             properties: {
               email: { type: "string", format: "email" },
               password: { type: "string", maxLength: 128 },
-              portal: { type: "string", enum: ["admin", "staff"] },
+              portal: { type: "string", enum: ["admin", "staff", "parent"], description: "parent = the Dynamic Donalds app (PARENT accounts only)" },
               rememberMe: { type: "boolean", default: false, description: "Keep me signed in: 7-day idle / 30-day max" },
             },
           },

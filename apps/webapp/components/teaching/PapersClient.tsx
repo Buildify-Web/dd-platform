@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { ITrash } from "@/components/portal/icons";
 import { ActionButton, Dialog, Field, SelectBox, useAction } from "@/components/ui/client";
 import { btn, inputCls } from "@/components/ui/kit";
-import { activatePaper, classStudents, deactivatePaper, deletePaper, uploadPaper } from "@/lib/actions";
+import { activatePaper, classStudents, deactivatePaper, deletePaper, purgePaper, uploadPaper } from "@/lib/actions";
 import type { ClassInfo, CourseLite } from "@/lib/portal";
 import { courseLabel, subjectsFor } from "@/lib/subjects";
 import { UploadField, type Uploaded } from "./UploadField";
@@ -35,6 +35,17 @@ export function PaperActions({ id, fileId, status, admin, mine, title }: { id: s
           action={() => deletePaper(id)}
           success="Paper deleted. Its link no longer works."
           confirm={{ title: "Delete this paper?", body: "It disappears for parents and staff, and any shared link stops working. This can't be undone.", confirmLabel: "Delete", danger: true }}
+        >
+          <ITrash className="size-4" />
+        </ActionButton>
+      )}
+      {admin && status === "DELETED" && (
+        <ActionButton
+          className={btn.iconDanger}
+          title={`Remove ${title} permanently`}
+          action={() => purgePaper(id)}
+          success="Removed permanently."
+          confirm={{ title: "Remove this paper permanently?", body: "It's removed from the list for good. This can't be undone.", confirmLabel: "Remove permanently", danger: true }}
         >
           <ITrash className="size-4" />
         </ActionButton>

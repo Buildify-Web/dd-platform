@@ -189,6 +189,8 @@ profileRouter.get("/", async (req, res) => {
       // No honorific is added: titles (Ms./Mr.) aren't stored, so they're never guessed from a name.
       parentLabel: a.isAdmin ? null : `${u.name.split(" ")[0]} · ${u.subject ?? "Teacher"}`,
       grades,
+      // The teacher's classes for the app: one row per class with the students in it.
+      groups: a.isAdmin ? [] : classes.map((c) => ({ grade: c.grade, courseId: c.courseId, subject: c.subject, courseName: c.subject || c.courseName, studentCount: c.studentCount })),
       classesLabel: a.isAdmin ? null : classes.length ? `Grade ${[...new Set(classes.map((c) => c.grade.replace("GRADE_", "")))].join(", ")} · ${[...new Set(classes.map((c) => c.subject || c.courseName))].join(", ")}` : "No classes assigned yet",
     },
     stats,

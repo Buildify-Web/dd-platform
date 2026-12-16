@@ -6,7 +6,7 @@
  * The real student and staff lists come from the client later (CLAUDE.md §10).
  */
 import type { AttendanceStatus, Grade } from "@dd/db";
-import { monthKey, sessionsForGrade } from "@dd/shared/domain";
+import { monthKey } from "@dd/shared/domain";
 import { deflateSync } from "node:zlib";
 import { env } from "../config/env";
 import { nextRegistrationCode, nextEnrolmentChangeCode, nextStudentCode, nextStaffCode } from "../lib/codes";
@@ -14,6 +14,7 @@ import { hashPassword, sha256 } from "../lib/crypto";
 import { addDays, dbDate, istDayStart, istWeekday, todayIst } from "../lib/dates";
 import { crc32 } from "../lib/xlsx";
 import { db, disconnectDb } from "../lib/db";
+import { classKey } from "../services/scope";
 import { ensureMonth, recalc } from "../services/fees";
 import { saveUpload } from "../services/files";
 
@@ -169,15 +170,32 @@ async function main() {
     }
   }
 
-  // ── Attendance: last 7 days ──
+  // ── Attendance: last 7 days, one mark per student per class (and a whole-day gate tap for some) ──
   const today = todayIst();
+  const classesAll = await db().teachingAssignment.findMany({ include: { slots: true } });
+  const enrolments = await db().enrolment.findMany({ where: { endedAt: null }, select: { studentId: true, courseId: true } });
+  const namedSubjects = await db().studentSubject.findMany({ select: { studentId: true, subject: true } });
+  const enrolledIn = new Set(enrolments.map((e) => `${e.studentId}|${e.courseId}`));
+  const namedIn = new Set(namedSubjects.map((n) => `${n.studentId}|${n.subject}`));
   for (let d = 7; d >= 1; d--) {
     const day = addDays(today, -d);
+    const weekday = dbDate(day).getUTCDay();
     for (const s of students.filter((x) => x.status === "ACTIVE")) {
-      for (const session of sessionsForGrade(s.grade)) {
-        const r = rnd();
-        const status: AttendanceStatus = s.name === "Gokul R." ? (r < 0.5 ? "ABSENT" : "PRESENT") : r < 0.9 ? "PRESENT" : r < 0.97 ? "ABSENT" : "LEAVE";
-        await db().attendanceRecord.create({ data: { studentId: s.id, date: dbDate(day), session, status, source: status === "PRESENT" && r < 0.7 ? "RFID" : "MANUAL", markedById: lakshmi.id, markedByName: "Lakshmi N.", rfidAt: status === "PRESENT" ? new Date(istDayStart(day).getTime() + (session === "MORNING" ? 8 : 17) * 3_600_000) : null } });
+      const r = rnd();
+      // Gate tap (whole day): most students are Present, Gokul is often absent.
+      const gate = s.name === "Gokul R." ? (r < 0.5 ? "ABSENT" : "PRESENT") : r < 0.9 ? "PRESENT" : r < 0.97 ? "ABSENT" : "LEAVE";
+      if (gate === "PRESENT" && r < 0.7)
+        await db().attendanceRecord.create({ data: { studentId: s.id, date: dbDate(day), session: "DAY", classKey: "", classStart: "", status: "PRESENT", source: "RFID", markedById: null, rfidAt: new Date(istDayStart(day).getTime() + 8 * 3_600_000) } });
+      for (const ta of classesAll) {
+        if (ta.grade !== s.grade) continue;
+        const inClass = ta.subject ? namedIn.has(`${s.id}|${ta.subject}`) : enrolledIn.has(`${s.id}|${ta.courseId}`);
+        if (!inClass) continue;
+        for (const slot of ta.slots.filter((x) => x.day === weekday)) {
+          const status: AttendanceStatus = s.name === "Gokul R." ? (rnd() < 0.5 ? "ABSENT" : "PRESENT") : rnd() < 0.93 ? "PRESENT" : "ABSENT";
+          await db().attendanceRecord.create({
+            data: { studentId: s.id, date: dbDate(day), session: "DAY", classKey: classKey({ grade: ta.grade, courseId: ta.courseId, subject: ta.subject }), classStart: slot.startTime, status, source: "MANUAL", markedById: lakshmi.id, markedByName: "Lakshmi N." },
+          });
+        }
       }
     }
   }
@@ -192,7 +210,7 @@ async function main() {
     await db().rfidCard.create({ data: { uid, studentId: s.id } });
     if (rnd() < 0.8) {
       const t = new Date(istDayStart(today).getTime() + (7 * 60 + 30 + Math.floor(rnd() * 90)) * 60_000);
-      if (t < new Date()) await db().rfidScan.create({ data: { deviceId: rnd() < 0.85 ? gate1.id : office.id, cardUid: uid, scannedAt: t, result: "PRESENT", studentId: s.id, session: sessionsForGrade(s.grade)[0] } });
+      if (t < new Date()) await db().rfidScan.create({ data: { deviceId: rnd() < 0.85 ? gate1.id : office.id, cardUid: uid, scannedAt: t, result: "PRESENT", studentId: s.id, session: "DAY" } });
     }
   }
   await db().rfidCard.create({ data: { uid: "5C:11:90:AF", staffId: lakshmi.id } });

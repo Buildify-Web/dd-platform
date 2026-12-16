@@ -1,4 +1,4 @@
-import { formatINR, sessionLabel, type AttendanceSession } from "@dd/shared/domain";
+import { formatINR } from "@dd/shared/domain";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { IArrowRight, ICalendarCheck, IClock, IDollar, ITrophy, IUsers } from "@/components/portal/icons";
@@ -21,7 +21,6 @@ type Dash = {
     due: number;
     monthLabel: string;
   };
-  sessions: { session: AttendanceSession; present: number; absent: number; leave: number }[];
   attention: { key: string; label: string; count: number; href: string }[];
   notMarked: { deadline: string; pastDeadline: boolean; classes: string[]; total: number };
   recent: { id: string; actor: string; summary: string; area: string; time: string }[];
@@ -108,25 +107,22 @@ export default async function AdminDashboard() {
         </div>
 
         <div className="grid content-start gap-3">
-          <Card title="Today by session">
-            <ul className="space-y-4">
-              {d.sessions
-                .filter((s) => s.present + s.absent + s.leave > 0 || s.session !== "DAY")
-                .map((s) => {
-                  const total = s.present + s.absent + s.leave;
-                  return (
-                    <li key={s.session}>
-                      <div className="mb-1.5 flex items-center justify-between text-[13.5px]">
-                        <span>{s.session === "DAY" ? "Day (Grade 8 and below)" : sessionLabel(s.session)}</span>
-                        <span className="text-muted tabular-nums">
-                          {s.present} / {total || "—"}
-                        </span>
-                      </div>
-                      <Bar value={total ? (s.present / total) * 100 : 0} />
-                    </li>
-                  );
-                })}
-            </ul>
+          <Card title="Attendance today">
+            <p className="text-[28px] leading-none font-semibold tabular-nums">{k.attendance.rate === null ? "—" : `${k.attendance.rate}%`}</p>
+            <p className="mt-1 text-[12.5px] text-muted">
+              {k.attendance.marked
+                ? `${k.attendance.present} present · ${k.attendance.absent} absent · ${k.attendance.leave} on leave`
+                : "Nothing marked yet today"}
+            </p>
+            <Bar value={k.attendance.rate ?? 0} className="mt-3 h-2" />
+            <div className="mt-4 flex gap-2">
+              <Link href="/admin/attendance" className={btn.whiteSm}>
+                Mark attendance
+              </Link>
+              <Link href="/admin/reports?tab=attendance" className={btn.darkSm}>
+                Reports
+              </Link>
+            </div>
           </Card>
           <Card title={`Fee collection · ${k.monthLabel}`}>
             <p className="text-[28px] leading-none font-semibold tabular-nums">{collectedPct}%</p>

@@ -1,4 +1,4 @@
-import { courseClassName, formatINR, gradeLabel, monthKey, monthLabel, sessionLabel } from "@dd/shared/domain";
+import { formatINR, gradeLabel, monthKey, monthLabel } from "@dd/shared/domain";
 import { dbDate, hhmmToMinutes, istMinutes, istWeekday, monthBounds, todayIst } from "../lib/dates";
 import { db } from "../lib/db";
 import { logger } from "../lib/logger";
@@ -8,7 +8,8 @@ import { sendEmail } from "../services/email";
 import { noticeEmail } from "../services/email/templates";
 import { balanceOf, ensureMonth } from "../services/fees";
 import { notifyAdmins, notifyParents, notifyUsers } from "../services/notify";
-import { classStudentsWhere, staffClasses, teacherAttendanceGroups } from "../services/scope";
+import { classMarkedOn } from "../services/attendance";
+import { classStudentsWhere, staffClasses } from "../services/scope";
 import { getSettings } from "../services/settings";
 
 /**
@@ -99,27 +100,25 @@ async function feeReminders() {
 async function absenteeAlerts() {
   const s = await getSettings();
   const today = todayIst();
-  const sessions: { session: "MORNING" | "EVENING" | "DAY"; end: string }[] = [
-    { session: "MORNING", end: s.morningEnd },
-    { session: "EVENING", end: s.eveningEnd },
-    { session: "DAY", end: s.eveningEnd },
-  ];
-  for (const x of sessions) {
-    if (!at(x.end)) continue;
-    await once(`absentees:${today}:${x.session}`, async () => {
-      const absent = await db().attendanceRecord.findMany({ where: { date: dbDate(today), session: x.session, status: "ABSENT" }, include: { student: { select: { name: true, grade: true } } }, take: 200 });
-      const marked = await db().attendanceRecord.count({ where: { date: dbDate(today), session: x.session } });
-      if (!marked) return;
-      const names = absent.slice(0, 6).map((r) => `${r.student.name} (${gradeLabel(r.student.grade).replace("Grade ", "Gr ")})`);
-      await notifyAdmins({
-        category: "SYSTEM",
-        title: `${sessionLabel(x.session)} session: ${absent.length} absent`,
-        body: absent.length ? `${names.join(", ")}${absent.length > 6 ? ` and ${absent.length - 6} more` : ""}.` : "Everyone marked was present.",
-        actionLabel: "Open",
-        href: "/admin/reports",
-      });
+  if (!at(s.eveningEnd)) return;
+  // One summary per day, after the last class: the absent class marks, with the class each belongs to.
+  await once(`absentees:${today}`, async () => {
+    const absent = await db().attendanceRecord.findMany({
+      where: { date: dbDate(today), status: "ABSENT", classKey: { not: "" } },
+      include: { student: { select: { name: true, grade: true } } },
+      take: 200,
     });
-  }
+    const marked = await db().attendanceRecord.count({ where: { date: dbDate(today), classKey: { not: "" } } });
+    if (!marked) return;
+    const names = absent.slice(0, 6).map((r) => `${r.student.name} (${gradeLabel(r.student.grade).replace("Grade ", "Gr ")})`);
+    await notifyAdmins({
+      category: "SYSTEM",
+      title: `Today: ${absent.length} absent in classes`,
+      body: absent.length ? `${names.join(", ")}${absent.length > 6 ? ` and ${absent.length - 6} more` : ""}.` : "Everyone marked was present.",
+      actionLabel: "Open",
+      href: "/admin/reports",
+    });
+  });
 }
 
 /** At the deadline: reminder to the teacher and admin for classes with no attendance yet. */
@@ -132,16 +131,12 @@ async function attendancePending() {
     const missing: string[] = [];
     const staff = await db().user.findMany({ where: { role: "STAFF", status: "ACTIVE" }, select: { id: true, name: true } });
     for (const u of staff) {
-      const classes = await staffClasses(u.id);
-      // Attendance is per course, for the teacher's own students in it (the same students the sheet lists).
-      for (const g of await teacherAttendanceGroups(u.id)) {
-        // A course with a timetable for this teacher is only checked on its days; one with none is checked every day.
-        const slots = classes.filter((c) => c.grade === g.grade && c.courseId === g.courseId).flatMap((c) => c.slots);
-        if (slots.length && !slots.some((s) => s.day === weekday)) continue;
-        const marked = await db().attendanceRecord.count({ where: { date: dbDate(today), student: classStudentsWhere({ grade: g.grade, courseId: g.courseId }, u.id) } });
-        if (marked) continue;
-        const course = await db().course.findUniqueOrThrow({ where: { id: g.courseId }, select: { name: true, category: true, pricing: true } });
-        const label = `${gradeLabel(g.grade)} · ${courseClassName(course)}`;
+      // Attendance is per class: each of the teacher's classes that runs today must have marks for its students.
+      for (const c of await staffClasses(u.id)) {
+        // A class with a timetable is only checked on its days; one with none is checked every day.
+        if (c.slots.length && !c.slots.some((s) => s.day === weekday)) continue;
+        if (await classMarkedOn(c, dbDate(today))) continue;
+        const label = c.label;
         missing.push(`${label} (${u.name.split(" ")[0]})`);
         await notifyUsers([u.id], { category: "CLASSES", title: "Attendance not marked", body: `Please mark attendance for ${label}.`, actionLabel: "Open", href: "/staff/attendance", urgent: true });
       }

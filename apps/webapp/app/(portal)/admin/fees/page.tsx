@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Fees" };
 type Data = {
   month: string;
   monthLabel: string;
-  stats: { due: number; collected: number; outstanding: number; paid: number; partial: number; unpaid: number };
+  stats: { due: number; collected: number; outstanding: number; paid: number; partial: number; unpaid: number; pendingStudents: number };
   total: number;
   page: number;
   pageSize: number;
@@ -47,6 +47,7 @@ export default async function FeesPage({ searchParams }: { searchParams: SearchP
         <StatCard label="Due this month" value={formatINR(d.stats.due)} sub={`${d.stats.paid + d.stats.partial + d.stats.unpaid} students`} />
         <StatCard tone="green" label="Collected" value={formatINR(d.stats.collected)} sub={`${d.stats.paid} paid completely`} />
         <StatCard tone="sun" label="Outstanding" value={formatINR(d.stats.outstanding)} sub={`${d.stats.partial} partial · ${d.stats.unpaid} unpaid`} href="/admin/reports?tab=dues" />
+        <StatCard label="Total pendings" value={d.stats.pendingStudents} sub={`students still owing ${formatINR(d.stats.outstanding)}`} href="/admin/reports?tab=dues" />
         <StatCard label="Payments to review" value="Verify" sub="Parent-submitted GPay / bank" href="/admin/payments" />
       </StatGrid>
       <Card pad={false}>

@@ -32,6 +32,7 @@ import { audit } from "../../services/audit";
 import { removeFile } from "../../services/files";
 import { balanceOf, billableUnits, courseLine, ensureRecord, recalc, studentSubjectNames, syncEnrolmentUnits } from "../../services/fees";
 import { checkSubjectPicks } from "../courses/subject-picks";
+import { parseClassKey } from "../../services/attendance";
 import { assertStudentAccess, classStudentsWhere, teacherClasses, staffSubjectGroups } from "../../services/scope";
 import { zGrade, zOptionalId } from "../common";
 
@@ -78,7 +79,8 @@ async function attendanceRates(studentIds: string[], from: string, to: string) {
   if (!studentIds.length) return new Map<string, number | null>();
   const rows = await db().attendanceRecord.groupBy({
     by: ["studentId", "status"],
-    where: { studentId: { in: studentIds }, date: { gte: dbDate(from), lte: dbDate(to) }, status: { not: "NA" } },
+    // Rates count class marks only (whole-day gate and leave records would count twice).
+    where: { studentId: { in: studentIds }, date: { gte: dbDate(from), lte: dbDate(to) }, classKey: { not: "" } },
     _count: { _all: true },
   });
   const agg = new Map<string, { p: number; t: number }>();
@@ -289,21 +291,27 @@ studentsRouter.get("/mine", ...portalUser, async (req, res) => {
     const students = await db().student.findMany({
       where: c.where,
       orderBy: [{ rollNo: "asc" }, { name: "asc" }],
-      select: { id: true, name: true, rollNo: true, parentName: true },
+      select: { id: true, code: true, name: true, grade: true, learningMode: true, sessionType: true, rollNo: true, parentName: true },
     });
     const ids = students.map((s) => s.id);
     const rates = await attendanceRates(ids, from, ymd(new Date()));
     const today = dbDate(todayIst());
     const todays = await db().attendanceRecord.findMany({ where: { studentId: { in: ids }, date: today }, select: { studentId: true, status: true } });
     const leaves = await db().leaveRequest.findMany({ where: { studentId: { in: ids }, status: "APPROVED", fromDate: { lte: today }, toDate: { gte: today } }, select: { studentId: true } });
-    const todayBy = new Map(todays.map((t) => [t.studentId, t.status]));
+    // Across the day's classes: Present if any class (or the gate tap) says Present.
+    const todayBy = new Map<string, (typeof todays)[number]["status"]>();
+    for (const t of todays) if (t.status === "PRESENT" || !todayBy.has(t.studentId)) todayBy.set(t.studentId, t.status);
     const onLeave = new Set(leaves.map((l) => l.studentId));
     out.push({
       key: c.key,
       label: c.label,
       students: students.map((s) => ({
         id: s.id,
+        code: s.code,
         name: s.name,
+        grade: s.grade,
+        learningMode: s.learningMode,
+        sessionType: s.sessionType,
         rollNo: s.rollNo,
         parentName: s.parentName,
         attendance: rates.get(s.id) ?? null,
@@ -624,13 +632,29 @@ studentsRouter.get("/:id/attendance", ...portalUser, async (req, res) => {
   await assertStudentAccess(actor(req), id);
   const { month } = parseQuery(z.object({ month: zMonth.default(() => monthKey()) }), req.query);
   const { from, to } = monthBounds(month);
+  // One row per class per day (the student's day-by-day view). Whole-day gate and leave rows have no class.
   const rows = await db().attendanceRecord.findMany({
     where: { studentId: id, date: { gte: dbDate(from), lte: dbDate(to) } },
-    orderBy: [{ date: "desc" }, { session: "asc" }],
+    orderBy: [{ date: "desc" }, { classStart: "asc" }],
   });
+  const courseIds = [...new Set(rows.map((r) => parseClassKey(r.classKey)?.courseId).filter((x): x is string => !!x))];
+  const names = new Map((await db().course.findMany({ where: { id: { in: courseIds } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
   res.json({
     month,
-    rows: rows.map((r) => ({ date: ymd(r.date), session: r.session, status: r.status, source: r.source, late: r.late, rfidAt: r.rfidAt, markedByName: r.markedByName })),
+    rows: rows.map((r) => {
+      const p = parseClassKey(r.classKey);
+      return {
+        date: ymd(r.date),
+        classKey: r.classKey || null,
+        label: r.classKey ? p?.subject || names.get(p?.courseId ?? "") || "Class" : "Whole day",
+        classStart: r.classStart || null,
+        status: r.status,
+        source: r.source,
+        late: r.late,
+        rfidAt: r.rfidAt,
+        markedByName: r.markedByName,
+      };
+    }),
   });
 });
 

@@ -291,13 +291,18 @@ const groupOf = (a: Actor, c: NotificationCategory) => Object.entries(a.isAdmin 
 
 notificationsRouter.get("/", async (req, res) => {
   const a = actor(req);
-  const q = parseQuery(z.object({ filter: z.string().max(20).default("all"), date: zDate.optional() }), req.query);
+  const q = parseQuery(z.object({ filter: z.string().max(20).default("all"), date: zDate.optional(), from: zDate.optional(), to: zDate.optional() }), req.query);
   const groups = a.isAdmin ? ADMIN_GROUPS : STAFF_GROUPS;
   const base: Prisma.NotificationWhereInput = { userId: a.id };
   const where: Prisma.NotificationWhereInput = { ...base };
   if (q.filter === "unread") where.readAt = null;
   else if (groups[q.filter]) where.category = { in: groups[q.filter] };
   if (q.date) where.createdAt = { gte: new Date(`${q.date}T00:00:00+05:30`), lte: new Date(`${q.date}T23:59:59.999+05:30`) };
+  // A date range (the teacher's From / To filter): from the start of "from" to the end of "to".
+  else if (q.from || q.to) where.createdAt = {
+    ...(q.from ? { gte: new Date(`${q.from}T00:00:00+05:30`) } : {}),
+    ...(q.to ? { lte: new Date(`${q.to}T23:59:59.999+05:30`) } : {}),
+  };
   const [rows, all] = await Promise.all([
     db().notification.findMany({ where, orderBy: { createdAt: "desc" }, take: 100 }),
     db().notification.findMany({ where: base, select: { category: true, readAt: true, urgent: true }, take: 2000, orderBy: { createdAt: "desc" } }),
@@ -330,6 +335,8 @@ notificationsRouter.get("/", async (req, res) => {
     unread: counts.unread,
     urgent: all.filter((n) => n.urgent && !n.readAt).length,
     counts,
+    // The same notifications as a flat, newest-first list (the app's notification screens).
+    items: rows.map((n) => ({ id: n.id, at: n.createdAt, category: n.category, title: n.title, body: n.body, href: n.href, read: !!n.readAt })),
     days: [...byDay.entries()].map(([label, items]) => ({ label, items })),
   });
 });

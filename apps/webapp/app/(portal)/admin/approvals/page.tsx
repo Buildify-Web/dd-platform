@@ -5,6 +5,7 @@ import { btn, Card, Empty, LinkTabs, PageHeader, Person, Pill, PillTabs, Table, 
 import { api, param, qs, type SearchParams } from "@/lib/api";
 import { requireAdmin } from "@/lib/portal";
 import { LeaveActions } from "./LeaveActions";
+import { CompetitionActions } from "./CompetitionActions";
 import { TeachingActions } from "./TeachingActions";
 import { TeachingChanges } from "./TeachingChanges";
 
@@ -27,9 +28,14 @@ type Item = {
   decisionNote?: string | null;
   /** Teaching changes: "add" / "remove" for a waiting request, "keep" = what they asked to teach once decided. */
   changes?: { kind: "add" | "remove" | "keep"; grade: string; course: string; subject: string }[];
+  /** Competition sign-ups: the events picked, whether transport is wanted, and the total. */
+  events?: string[];
+  transport?: boolean;
+  total?: number;
 };
-type Data = { counts: { students: number; staff: number; enrolment: number; leave: number; teaching: number }; items: Item[] };
-type Tab = "students" | "staff" | "enrolment" | "leave" | "teaching";
+type Data = { counts: { students: number; staff: number; enrolment: number; leave: number; teaching: number; competitions: number }; items: Item[] };
+type Tab = "students" | "staff" | "enrolment" | "leave" | "teaching" | "competitions";
+const money = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 
 const when = (iso: string) => {
   const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
@@ -42,7 +48,7 @@ const statusPill = (s: string) =>
 export default async function ApprovalsPage({ searchParams }: { searchParams: SearchParams }) {
   await requireAdmin("/admin/approvals");
   const sp = await searchParams;
-  const tab = (["students", "staff", "enrolment", "leave", "teaching"].includes(param(sp.tab)) ? param(sp.tab) : "students") as Tab;
+  const tab = (["students", "staff", "enrolment", "leave", "teaching", "competitions"].includes(param(sp.tab)) ? param(sp.tab) : "students") as Tab;
   const status = param(sp.status) === "decided" ? "decided" : "pending";
   const d = await api<Data>(`/v1/approvals${qs({ tab, status })}`);
   const href = (t: string, s = status) => `/admin/approvals${qs({ tab: t, status: s === "pending" ? "" : s })}`;
@@ -61,6 +67,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
               { key: "enrolment", label: "Enrolment changes", href: href("enrolment"), count: d.counts.enrolment },
               { key: "leave", label: "Leave", href: href("leave"), count: d.counts.leave },
               { key: "teaching", label: "Teaching changes", href: href("teaching"), count: d.counts.teaching },
+              { key: "competitions", label: "Competitions", href: href("competitions"), count: d.counts.competitions },
             ]}
           />
         </div>
@@ -76,8 +83,8 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
             <Table>
               <thead>
                 <tr>
-                  <th className={th}>{tab === "leave" ? "Who" : tab === "enrolment" ? "Student" : tab === "teaching" ? "Teacher" : "Applicant"}</th>
-                  <th className={th}>{tab === "leave" ? "Dates" : tab === "enrolment" ? "Change" : tab === "teaching" ? "Changes" : "Details"}</th>
+                  <th className={th}>{tab === "leave" ? "Who" : tab === "enrolment" || tab === "competitions" ? "Student" : tab === "teaching" ? "Teacher" : "Applicant"}</th>
+                  <th className={th}>{tab === "leave" ? "Dates" : tab === "enrolment" ? "Change" : tab === "teaching" ? "Changes" : tab === "competitions" ? "Competition" : "Details"}</th>
                   <th className={th}>{tab === "leave" ? "Reason" : "Submitted"}</th>
                   <th className={th}>Status</th>
                   <th className={`${th} text-right`}>Open</th>
@@ -87,7 +94,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
                 {d.items.map((i) => (
                   <tr key={i.id}>
                     <td className={td}>
-                      <Person name={i.name} sub={tab === "enrolment" ? i.grade : tab === "leave" || tab === "teaching" ? i.detail : i.code} />
+                      <Person name={i.name} sub={tab === "enrolment" || tab === "competitions" ? i.grade : tab === "leave" || tab === "teaching" ? i.detail : i.code} />
                     </td>
                     <td className={`${td} text-ink-soft`}>
                       {tab === "leave" ? (
@@ -100,6 +107,15 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
                         </>
                       ) : tab === "teaching" ? (
                         <TeachingChanges changes={i.changes ?? []} decided={i.status !== "PENDING"} />
+                      ) : tab === "competitions" ? (
+                        <>
+                          {i.detail}
+                          {i.events && i.events.length > 0 && <span className="block text-[12px] text-muted">{i.events.join(", ")}</span>}
+                          <span className="block text-[12px] text-muted">
+                            {money(i.total ?? 0)}
+                            {i.transport ? " · with transport" : ""}
+                          </span>
+                        </>
                       ) : (
                         i.detail
                       )}
@@ -107,9 +123,9 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Se
                     <td className={`${td} max-w-[280px] text-ink-soft`}>{tab === "leave" ? <span className="line-clamp-2">{i.reason}</span> : when(i.submittedAt)}</td>
                     <td className={td}>{statusPill(i.status)}</td>
                     <td className={`${td} text-right`}>
-                      {tab === "leave" || tab === "teaching" ? (
+                      {tab === "leave" || tab === "teaching" || tab === "competitions" ? (
                         i.status === "PENDING" ? (
-                          tab === "leave" ? <LeaveActions id={i.id} /> : <TeachingActions id={i.id} />
+                          tab === "leave" ? <LeaveActions id={i.id} /> : tab === "competitions" ? <CompetitionActions id={i.id} /> : <TeachingActions id={i.id} />
                         ) : (
                           <span className="text-[12px] text-muted">{i.decisionNote ?? "—"}</span>
                         )

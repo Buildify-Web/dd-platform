@@ -25,7 +25,7 @@ export default async function ActivationPasswordPage() {
     <AuthShell
       label="Admin and Staff Login"
       action={{ prompt: "Link expired?", label: "Request new", href: "/forgot-password?for=activation" }}
-      aside={{ ...asides.setPassword, items: [asides.setPassword.items[0], { title: "Login details verified", detail: "Single use", status: "done" }] }}
+      aside={asides.setPassword}
     >
       <SetPasswordForm action={completeActivationAction} mode="activation" greetingName={firstName} username={res.data.email} />
     </AuthShell>

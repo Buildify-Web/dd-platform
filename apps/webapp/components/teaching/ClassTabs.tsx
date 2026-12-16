@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { cx } from "@/components/ui/kit";
-import type { ClassInfo } from "@/lib/portal";
+/** A class tab needs a key, a label and a count. Works with the attendance groups response. */
+export type ClassTab = { key: string; label: string; studentCount: number };
 
 /** Staff class switcher ("Grade 10 · Maths 32 | Grade 9 · Maths 28 | …"). Link-based. */
-export function ClassTabs({ classes, active, href, counts = true }: { classes: ClassInfo[]; active: string; href: (key: string) => string; counts?: boolean }) {
+export function ClassTabs({ classes, active, href, counts = true }: { classes: ClassTab[]; active: string; href: (key: string) => string; counts?: boolean }) {
   return (
     <nav className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" aria-label="Classes">
       {classes.map((c) => (

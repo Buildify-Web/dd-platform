@@ -14,10 +14,12 @@ datasource db {
 
 // ───────────────────────────── Accounts & auth ─────────────────────────────
 
-/// Roles that sign in to the web portal. Parents/students (mobile app) are added later.
+/// Roles that sign in. ADMIN and STAFF use the web portal. PARENT uses the Dynamic Donalds
+/// mobile app only; a parent account is linked to each of their children through StudentParent.
 enum UserRole {
   ADMIN
   STAFF
+  PARENT
 }
 
 /// Account lifecycle:
@@ -39,6 +41,8 @@ model User {
   email                 String?       @unique @db.VarChar(254)
   name                  String        @db.VarChar(100)
   mobile                String?       @db.VarChar(10)
+  /// PARENT accounts: the form's alternate contact number.
+  alternateMobile       String?       @db.VarChar(16)
   role                  UserRole
   status                AccountStatus @default(PENDING_APPROVAL)
   /// The single owner account (MAIN_ADMIN_EMAIL). Only this account approves other admins.
@@ -67,30 +71,32 @@ model User {
 
   // ── Portal profile ──
   /// "Founder & Director", "Teacher". Shown on the profile and in "How you appear".
-  designation         String?              @db.VarChar(100)
+  designation         String?                 @db.VarChar(100)
   /// Staff: main subject shown in lists ("Maths").
-  subject             String?              @db.VarChar(60)
+  subject             String?                 @db.VarChar(60)
   /// Staff ID, e.g. DD-ST-007 (staff only).
-  staffCode           String?              @unique @db.VarChar(20)
-  address             String?              @db.VarChar(200)
-  avatarFileId        String?              @db.Uuid
+  staffCode           String?                 @unique @db.VarChar(20)
+  address             String?                 @db.VarChar(200)
+  avatarFileId        String?                 @db.Uuid
   /// Notification preferences, e.g. { "emailDigest": true, "approvals": true }.
   preferences         Json?
   teachingAssignments TeachingAssignment[]
   teachingRequests    TeachingChangeRequest[]
-  rfidCards           RfidCard[]           @relation("StaffCards")
+  rfidCards           RfidCard[]              @relation("StaffCards")
   notifications       Notification[]
   auditLogs           AuditLog[]
-  leaveRequests       LeaveRequest[]       @relation("StaffLeave")
+  leaveRequests       LeaveRequest[]          @relation("StaffLeave")
   classUpdates        ClassUpdate[]
   homeworkGiven       Homework[]
   assignmentsMade     Assignment[]
-  papersUploaded      QuestionPaper[]      @relation("PaperUploader")
+  papersUploaded      QuestionPaper[]         @relation("PaperUploader")
   testsCreated        Test[]
   announcements       Announcement[]
   studentAllocations  StudentAllocation[]
   /// Roster: the student subjects this teacher teaches (their portal shows those students).
-  subjectsTaught      StudentSubject[]     @relation("SubjectTeacher")
+  subjectsTaught      StudentSubject[]        @relation("SubjectTeacher")
+  /// PARENT accounts: the children this parent can see in the app.
+  childLinks          StudentParent[]
 
   @@index([role, status])
 }
@@ -98,6 +104,7 @@ model User {
 enum SessionPortal {
   ADMIN
   STAFF
+  PARENT
 }
 
 enum SessionEndReason {
@@ -177,6 +184,7 @@ enum AuthEventType {
   PASSWORD_RESET_REQUESTED
   PASSWORD_RESET_COMPLETED
   ACCOUNT_INVITED
+  PASSWORD_CHANGED
 }
 
 /// Permanent log of every sign-in attempt and credential change ("Every sign-in is logged").
@@ -235,30 +243,30 @@ enum CourseCategory {
 
 /// A course parents can enrol in (published ones appear in the app's Course Enrolment).
 model Course {
-  id          String         @id @default(uuid(7)) @db.Uuid
-  name        String         @db.VarChar(100)
-  category    CourseCategory @default(OTHER)
-  grades      Grade[]
+  id            String         @id @default(uuid(7)) @db.Uuid
+  name          String         @db.VarChar(100)
+  category      CourseCategory @default(OTHER)
+  grades        Grade[]
   /// Boards this course is offered for. Empty = any board.
-  boards      Board[]        @default([])
+  boards        Board[]        @default([])
   /// Group or one-on-one. One-on-one courses are billed per subject per hour (see pricing).
-  learningMode LearningMode  @default(GROUP)
+  learningMode  LearningMode   @default(GROUP)
   /// FLAT = one monthly fee. PER_SUBJECT = monthlyFee × the number of subjects (Enrolment.units).
-  pricing     CoursePricing  @default(FLAT)
+  pricing       CoursePricing  @default(FLAT)
   /// Subjects taught inside the course ("Maths & Science" = Maths, Science). Empty = the course itself.
-  subjects    String[]
+  subjects      String[]
   /// Subjects per grade, e.g. {"LKG":["English","Tamil"]}. The website's Courses page shows each grade's
   /// subjects with the fee. `subjects` is the union of these lists.
-  gradeSubjects Json @default("{}")
-  monthlyFee  Int
+  gradeSubjects Json           @default("{}")
+  monthlyFee    Int
   /// Grades 9-10 "Maths & Science": mandatory and on by default.
-  isMandatory Boolean        @default(false)
-  published   Boolean        @default(true)
-  archivedAt  DateTime?
+  isMandatory   Boolean        @default(false)
+  published     Boolean        @default(true)
+  archivedAt    DateTime?
   /// The price-list row this course was imported from ("PL-08"). Keeps re-imports from duplicating it.
-  sourceKey   String?        @unique @db.VarChar(20)
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
+  sourceKey     String?        @unique @db.VarChar(20)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
 
   enrolments          Enrolment[]
   teachingAssignments TeachingAssignment[]
@@ -296,19 +304,25 @@ model SubCompetition {
   sortOrder     Int         @default(0)
 }
 
-/// A parent selection: total = selected sub-competition fees (or the registration fee) + transport.
+/// A parent's sign-up. Total = selected sub-competition fees (or the registration fee) + transport.
+/// It stays PENDING until admin approves it; approval adds the total to that month's fee ("Competition").
 model CompetitionRegistration {
-  id                String      @id @default(uuid(7)) @db.Uuid
-  competitionId     String      @db.Uuid
-  competition       Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
-  studentId         String      @db.Uuid
-  student           Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  subCompetitionIds String[]    @db.Uuid
-  transport         Boolean     @default(false)
+  id                String                  @id @default(uuid(7)) @db.Uuid
+  competitionId     String                  @db.Uuid
+  competition       Competition             @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  studentId         String                  @db.Uuid
+  student           Student                 @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  subCompetitionIds String[]                @db.Uuid
+  transport         Boolean                 @default(false)
   total             Int
-  createdAt         DateTime    @default(now())
+  status            CompetitionSignupStatus @default(PENDING)
+  decisionNote      String?                 @db.VarChar(500)
+  reviewedAt        DateTime?
+  reviewedById      String?                 @db.Uuid
+  createdAt         DateTime                @default(now())
 
   @@unique([competitionId, studentId])
+  @@index([status])
 }
 
 // ───────────────────────────── Students ─────────────────────────────
@@ -357,6 +371,8 @@ model Student {
   /// From the registration form. Age is worked out from this date, never stored.
   dateOfBirth         DateTime?     @db.Date
   gender              Gender?
+  /// From the registration form (e.g. "O+", "AB-").
+  bloodGroup          String?       @db.VarChar(3)
   schoolName          String?       @db.VarChar(120)
   /// Photo of the school ID card sent with the registration (admin only).
   schoolIdCardFileId  String?       @db.Uuid
@@ -365,6 +381,7 @@ model Student {
   updatedAt           DateTime      @updatedAt
 
   enrolments       Enrolment[]
+  parentLinks      StudentParent[]
   enrolmentChanges EnrolmentChange[]
   allocations      StudentAllocation[]
   competitionRegs  CompetitionRegistration[]
@@ -479,17 +496,17 @@ model TeachingChangeRequest {
 }
 
 model TeachingAssignment {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  staffId   String   @db.Uuid
-  staff     User     @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  id        String          @id @default(uuid(7)) @db.Uuid
+  staffId   String          @db.Uuid
+  staff     User            @relation(fields: [staffId], references: [id], onDelete: Cascade)
   grade     Grade
-  courseId  String   @db.Uuid
-  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  courseId  String          @db.Uuid
+  course    Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
   /// "" = the whole course.
-  subject   String   @default("") @db.VarChar(60)
+  subject   String          @default("") @db.VarChar(60)
   /// When the teacher teaches this class: one row per day and time block.
   slots     TimetableSlot[]
-  createdAt DateTime @default(now())
+  createdAt DateTime        @default(now())
 
   @@unique([staffId, grade, courseId, subject])
   @@index([grade, courseId])
@@ -557,13 +574,17 @@ enum AttendanceSource {
   LEAVE
 }
 
-/// One mark per student per day per session (Grade 8 and below: DAY; Grade 9+: MORNING / EVENING).
+/// One mark per student per class per day. A class is a teaching assignment (grade, course, subject)
+/// at one start time (`classStart`, "16:30"). Legacy rows (before per-class attendance) have no class.
 model AttendanceRecord {
   id           String            @id @default(uuid(7)) @db.Uuid
   studentId    String            @db.Uuid
   student      Student           @relation(fields: [studentId], references: [id], onDelete: Cascade)
   date         DateTime          @db.Date
   session      AttendanceSession
+  /// Class key (grade.courseId.subject, services/scope.ts classKey). Null on legacy rows.
+  classKey     String            @default("") @db.VarChar(160)
+  classStart   String            @default("") @db.VarChar(5)
   status       AttendanceStatus
   source       AttendanceSource
   rfidAt       DateTime?
@@ -573,28 +594,37 @@ model AttendanceRecord {
   markedAt     DateTime          @default(now())
   updatedAt    DateTime          @updatedAt
 
-  @@unique([studentId, date, session])
+  @@unique([studentId, date, classKey, classStart])
   @@index([date, session])
+  @@index([classKey, date])
 }
 
 // ───────────────────────────── Class updates, homework ─────────────────────────────
 
+/// Homework status a teacher reports in a class update (CLAUDE.md 5.5: Given / Checked / None).
+enum ClassHomeworkStatus {
+  GIVEN
+  CHECKED
+  NONE
+}
+
 model ClassUpdate {
-  id         String   @id @default(uuid(7)) @db.Uuid
-  staffId    String?  @db.Uuid
-  staff      User?    @relation(fields: [staffId], references: [id], onDelete: SetNull)
-  authorName String   @db.VarChar(100)
-  grade      Grade
-  courseId   String   @db.Uuid
-  course     Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  subject    String   @default("") @db.VarChar(60)
+  id             String              @id @default(uuid(7)) @db.Uuid
+  staffId        String?             @db.Uuid
+  staff          User?               @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  authorName     String              @db.VarChar(100)
+  grade          Grade
+  courseId       String              @db.Uuid
+  course         Course              @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  subject        String              @default("") @db.VarChar(60)
   /// Optional: an update for one student. Null = the whole grade + course.
-  studentId  String?  @db.Uuid
-  student    Student? @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  text       String   @db.VarChar(500)
-  homework   String?  @db.VarChar(500)
-  date       DateTime @db.Date
-  createdAt  DateTime @default(now())
+  studentId      String?             @db.Uuid
+  student        Student?            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  text           String              @db.VarChar(500)
+  homework       String?             @db.VarChar(500)
+  homeworkStatus ClassHomeworkStatus @default(NONE)
+  date           DateTime            @db.Date
+  createdAt      DateTime            @default(now())
 
   @@index([grade, courseId, date])
   @@index([staffId, date])
@@ -630,7 +660,7 @@ model HomeworkSubmission {
   homework    Homework         @relation(fields: [homeworkId], references: [id], onDelete: Cascade)
   studentId   String           @db.Uuid
   student     Student          @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  text        String?          @db.VarChar(500)
+  text        String?          @db.VarChar(1000)
   imageFileId String?          @db.Uuid
   submittedAt DateTime         @default(now())
   status      SubmissionStatus @default(SUBMITTED)
@@ -647,21 +677,25 @@ model HomeworkSubmission {
 
 /// Grades 9-12 only. Answers go to the teacher's email (not uploaded). Deleting kills the link.
 model Assignment {
-  id          String           @id @default(uuid(7)) @db.Uuid
-  title       String           @db.VarChar(120)
-  grade       Grade
-  courseId    String           @db.Uuid
-  course      Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  subject     String           @default("") @db.VarChar(60)
-  studentId   String?          @db.Uuid
-  student     Student?         @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  fileId      String           @db.Uuid
-  createdById String?          @db.Uuid
-  createdBy   User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
-  createdAt   DateTime         @default(now())
-  deletedAt   DateTime?
-  deletedById String?          @db.Uuid
-  views       AssignmentView[]
+  id           String           @id @default(uuid(7)) @db.Uuid
+  title        String           @db.VarChar(120)
+  grade        Grade
+  courseId     String           @db.Uuid
+  course       Course           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  subject      String           @default("") @db.VarChar(60)
+  studentId    String?          @db.Uuid
+  student      Student?         @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  fileId       String           @db.Uuid
+  /// What the student should do (up to 500 characters). Empty when the teacher gave only a file.
+  instructions String           @default("") @db.VarChar(500)
+  /// Due date the parent card shows (CLAUDE.md 5.10).
+  dueOn        DateTime?        @db.Date
+  createdById  String?          @db.Uuid
+  createdBy    User?            @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime         @default(now())
+  deletedAt    DateTime?
+  deletedById  String?          @db.Uuid
+  views        AssignmentView[]
 
   @@index([grade, courseId, createdAt])
 }
@@ -1096,17 +1130,17 @@ enum CoursePricing {
 
 /// A subject a student takes and the teacher who teaches it (per subject, from the roster).
 model StudentSubject {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  studentId String   @db.Uuid
-  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  id            String   @id @default(uuid(7)) @db.Uuid
+  studentId     String   @db.Uuid
+  student       Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
   /// "Maths", "English", "Maths Olympiad", "Olympiad & Spell Bee"…
-  subject   String   @db.VarChar(60)
-  staffId   String?  @db.Uuid
-  staff     User?    @relation("SubjectTeacher", fields: [staffId], references: [id], onDelete: SetNull)
+  subject       String   @db.VarChar(60)
+  staffId       String?  @db.Uuid
+  staff         User?    @relation("SubjectTeacher", fields: [staffId], references: [id], onDelete: SetNull)
   /// Hours registered for this subject per month. Billed on PER_HOUR (1-to-1) courses.
   hoursPerMonth Int?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   @@unique([studentId, subject])
   @@index([staffId])
@@ -1217,4 +1251,24 @@ model Counter {
 model JobRun {
   key   String   @id @db.VarChar(120)
   ranAt DateTime @default(now())
+}
+
+/// A parent account (role PARENT) linked to a child. One parent can have several children.
+model StudentParent {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  studentId String   @db.Uuid
+  student   Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, studentId])
+  @@index([studentId])
+}
+
+/// Admin decision on a competition sign-up.
+enum CompetitionSignupStatus {
+  PENDING
+  APPROVED
+  DECLINED
 }

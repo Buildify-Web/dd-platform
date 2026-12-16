@@ -3,10 +3,10 @@
 import { useMemo, useState } from "react";
 import { GRADES, gradeLabel, type Grade } from "@dd/shared/domain";
 import { ITrash } from "@/components/portal/icons";
-import { ActionButton, CopyButton, useAction, useToast } from "@/components/ui/client";
+import { ActionButton, CopyButton, Dialog, useAction, useToast } from "@/components/ui/client";
 import { btn, Card, cx, inputCls, labelCls } from "@/components/ui/kit";
 import { ChoiceBox, Step } from "@/components/ui/steps";
-import { createAssignment, deleteAssignment, fileLink } from "@/lib/actions";
+import { createAssignment, deleteAssignment, fileLink, setAssignmentDue } from "@/lib/actions";
 import type { ClassOpt } from "@/lib/portal";
 import { UploadField, type Uploaded } from "./UploadField";
 
@@ -93,10 +93,46 @@ export function NewAssignment({ classes }: { classes: ClassOpt[] }) {
   );
 }
 
-export function AssignmentRowActions({ id, fileId, title, admin }: { id: string; fileId: string; title: string; admin: boolean }) {
+/** Due date edit (creator or admin). Pick a date from today on, or clear it. */
+function DueDateEdit({ id, due, title }: { id: string; due: string | null; title: string }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(due ?? "");
+  const [pending, run] = useAction();
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+  return (
+    <>
+      <button type="button" className={btn.whiteSm} title={`Change the due date of ${title}`} onClick={() => setOpen(true)}>
+        Due date
+      </button>
+      <Dialog open={open} onClose={() => setOpen(false)} title="Change due date">
+        <div className="grid gap-4">
+          <p className="text-[13.5px] text-ink-soft">{title}</p>
+          <input type="date" aria-label="Due date" min={today} value={value} onChange={(e) => setValue(e.target.value)} className={inputCls} />
+          <div className="flex justify-between gap-2">
+            <button type="button" className={btn.white} disabled={pending || !due} onClick={() => void run(() => setAssignmentDue(id, null), { success: "Due date removed.", onOk: () => setOpen(false) })}>
+              Remove date
+            </button>
+            <div className="flex gap-2">
+              <button type="button" className={btn.white} onClick={() => setOpen(false)}>
+                Cancel
+              </button>
+              <button type="button" className={btn.dark} disabled={pending || !value || value === due} onClick={() => void run(() => setAssignmentDue(id, value), { success: "Due date updated. Parents were told.", onOk: () => setOpen(false) })}>
+                {pending && <span className="spinner" />}
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      </Dialog>
+    </>
+  );
+}
+
+export function AssignmentRowActions({ id, fileId, title, admin, due }: { id: string; fileId: string; title: string; admin: boolean; due: string | null }) {
   const toast = useToast();
   return (
     <span className="flex items-center gap-2">
+      <DueDateEdit id={id} due={due} title={title} />
       <CopyButton
         getText={async () => {
           const r = await fileLink(fileId);

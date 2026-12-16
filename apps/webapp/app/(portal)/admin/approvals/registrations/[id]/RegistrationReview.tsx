@@ -35,6 +35,7 @@ import { Dialog, Field, Segmented, SelectBox, useAction, useToast } from "@/comp
 import { btn, Card, cx, inputCls, Pill, textareaCls } from "@/components/ui/kit";
 import { SubjectPicker } from "@/components/courses/SubjectPicker";
 import { approveRegistration, rejectRegistration, requestRegistrationInfo, uploadFile } from "@/lib/actions";
+import { parentOutcomeMessage } from "@dd/shared/parent";
 import type { CourseLite } from "@/lib/portal";
 
 export type Registration = {
@@ -180,7 +181,7 @@ export function RegistrationReview({ r, courses }: { r: Registration; courses: C
 
   const approve = () =>
     run(() => approveRegistration(r.id, payload(), photo?.id), {
-      success: student ? `${f.studentName} is now active. The parent has been emailed.` : `${f.name} was approved. Login details were emailed.`,
+      success: (d) => (student ? [`${f.studentName} is now active.`, d.parentAccount ? parentOutcomeMessage[d.parentAccount] : ""].join(" ").trim() : `${f.name} was approved. Login details were emailed.`),
       onOk: afterDecision,
       onError: (e) => setServerErrors(e.fields ?? {}),
     });
@@ -442,7 +443,7 @@ export function RegistrationReview({ r, courses }: { r: Registration; courses: C
       </div>
 
       <Dialog open={!!dialog} onClose={() => setDialog(null)} title={dialog === "info" ? "Request more information" : "Reject registration"}>
-        <p className="mb-3 text-[13.5px] text-ink-soft">{dialog === "info" ? "The parent gets this message by email and in the app." : "Optional: tell them why. They're notified by email."}</p>
+        <p className="mb-3 text-[13.5px] text-ink-soft">{dialog === "info" ? "The parent gets this message by email." : "Optional: tell them why. They're notified by email."}</p>
         <textarea rows={4} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} className={textareaCls} placeholder={dialog === "info" ? "e.g. Please share the correct 10-digit mobile number." : "Reason (optional)"} />
         <p className="mt-1 text-right text-[12px] text-muted">{note.length} / 500</p>
         <div className="mt-4 flex justify-end gap-2">

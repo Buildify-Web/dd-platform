@@ -52,6 +52,17 @@ export function monthBounds(month: string) {
   return { from: ymd(first), to: ymd(last), days: last.getUTCDate() };
 }
 
+/**
+ * Adds whole months to a "YYYY-MM-DD" day. A day past the end of the target month is clamped to
+ * its last day (31 Jan + 1 month = 28/29 Feb), the rule for when homework leaves the parent list.
+ */
+export function addMonths(day: string, months: number) {
+  const [y, m, d] = day.split("-").map(Number);
+  const first = new Date(Date.UTC(y!, m! - 1 + months, 1));
+  const lastDay = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate();
+  return ymd(new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), Math.min(d!, lastDay))));
+}
+
 export const prevMonth = (month: string) => {
   const [y, m] = month.split("-").map(Number);
   return new Date(Date.UTC(y!, m! - 2, 1)).toISOString().slice(0, 7);

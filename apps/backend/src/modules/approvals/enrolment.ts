@@ -108,18 +108,17 @@ export async function decideLeave(req: Request, id: string, approve: boolean, no
   await db().$transaction(async (tx) => {
     await tx.leaveRequest.update({ where: { id }, data: { status: approve ? "APPROVED" : "REJECTED", reviewedAt: new Date(), reviewedById: a.id, decisionNote: note ?? null } });
     if (approve && l.student) {
-      // Pre-fill "Leave" for each session on those days that isn't marked Present already.
-      const sessions = l.sessions.length ? l.sessions : sessionsForGrade(l.student.grade);
+      // Attendance is for the whole day: approved leave is a whole-day LEAVE mark (no class) on each day,
+      // unless a gate tap already says Present for that day.
       for (const day of daysBetween(ymd(l.fromDate), ymd(l.toDate))) {
-        for (const session of sessions) {
-          const existing = await tx.attendanceRecord.findUnique({ where: { studentId_date_session: { studentId: l.student.id, date: dbDate(day), session } } });
-          if (existing?.status === "PRESENT") continue;
-          await tx.attendanceRecord.upsert({
-            where: { studentId_date_session: { studentId: l.student.id, date: dbDate(day), session } },
-            create: { studentId: l.student.id, date: dbDate(day), session, status: "LEAVE", source: "LEAVE", markedById: a.id, markedByName: a.name },
-            update: { status: "LEAVE", source: "LEAVE", markedById: a.id, markedByName: a.name },
-          });
-        }
+        const whole = { studentId_date_classKey_classStart: { studentId: l.student.id, date: dbDate(day), classKey: "", classStart: "" } };
+        const existing = await tx.attendanceRecord.findUnique({ where: whole });
+        if (existing?.status === "PRESENT") continue;
+        await tx.attendanceRecord.upsert({
+          where: whole,
+          create: { studentId: l.student.id, date: dbDate(day), session: "DAY", classKey: "", classStart: "", status: "LEAVE", source: "LEAVE", markedById: a.id, markedByName: a.name },
+          update: { status: "LEAVE", source: "LEAVE", markedById: a.id, markedByName: a.name },
+        });
       }
     }
   });

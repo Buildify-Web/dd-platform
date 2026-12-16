@@ -161,6 +161,78 @@ describe.skipIf(!enabled)("auth flow (database)", () => {
     expect(me.body.error.code).toBe("SESSION_EXPIRED");
   });
 
+  it("signed-in change: needs the current password, keeps this session, signs out the others, refuses reuse", async () => {
+    const temp = await invite("changer@example.com", "STAFF");
+    await activate("changer@example.com", temp, "FirstPass1");
+
+    const signIn = (password: string) => api().post("/v1/auth/login", { email: "changer@example.com", password, portal: "staff", rememberMe: true });
+    const here = await signIn("FirstPass1");
+    const elsewhere = await signIn("FirstPass1");
+    expect(here.status).toBe(200);
+    expect(elsewhere.status).toBe(200);
+    const change = (token: string | null, currentPassword: string, newPassword: string) => {
+      const r = request(app).post("/v1/auth/password/change").set("x-internal-key", TEST_INTERNAL_KEY).set("x-client-ip", "203.0.113.9");
+      return (token ? r.set("Authorization", `Bearer ${token}`) : r).send({ currentPassword, newPassword });
+    };
+
+    // Needs a signed-in session.
+    expect((await change(null, "FirstPass1", "SecondPass2")).status).toBe(401);
+
+    // Wrong current password: refused, nothing changes.
+    const wrong = await change(here.body.token, "not-my-password", "SecondPass2");
+    expect(wrong.status).toBe(401);
+    expect(wrong.body.error.code).toBe("WRONG_PASSWORD");
+    expect((await signIn("FirstPass1")).status).toBe(200);
+
+    // New password fails the policy.
+    const weak = await change(here.body.token, "FirstPass1", "short");
+    expect(weak.status).toBe(400);
+
+    // Correct change.
+    const ok = await change(here.body.token, "FirstPass1", "SecondPass2");
+    expect(ok.status).toBe(204);
+
+    // This session stays signed in; the other one is signed out.
+    const me = await request(app).get("/v1/auth/me").set("x-internal-key", TEST_INTERNAL_KEY).set("Authorization", `Bearer ${here.body.token}`);
+    expect(me.status).toBe(200);
+    const other = await request(app).get("/v1/auth/me").set("x-internal-key", TEST_INTERNAL_KEY).set("Authorization", `Bearer ${elsewhere.body.token}`);
+    expect(other.status).toBe(401);
+    expect(["SESSION_EXPIRED", "UNAUTHENTICATED"]).toContain(other.body.error.code); // revoked sessions answer UNAUTHENTICATED
+
+    // Old password no longer works; new one does.
+    expect((await signIn("FirstPass1")).body.error.code).toBe("INVALID_CREDENTIALS");
+    expect((await signIn("SecondPass2")).status).toBe(200);
+
+    // The previous password can't be chosen again.
+    const reuse = await change(here.body.token, "SecondPass2", "FirstPass1");
+    expect(reuse.status).toBe(400);
+    expect(reuse.body.error.code).toBe("PASSWORD_REUSED");
+
+    // Every attempt is audited.
+    const events = await db().authEvent.findMany({ where: { type: "PASSWORD_CHANGED" } });
+    expect(events).toHaveLength(1);
+  });
+
+  it("wrong current passwords count toward the lock, like sign-in", async () => {
+    const temp = await invite("locker@example.com", "STAFF");
+    await activate("locker@example.com", temp, "FirstPass1");
+    const token = (await api().post("/v1/auth/login", { email: "locker@example.com", password: "FirstPass1", portal: "staff", rememberMe: false })).body.token;
+
+    const attempt = () =>
+      request(app).post("/v1/auth/password/change").set("x-internal-key", TEST_INTERNAL_KEY).set("x-client-ip", "203.0.113.9").set("Authorization", `Bearer ${token}`).send({ currentPassword: "wrong-guess-1", newPassword: "SecondPass2" });
+
+    for (let i = 1; i <= 4; i++) {
+      const r = await attempt();
+      expect(r.body.error.code).toBe("WRONG_PASSWORD");
+    }
+    const fifth = await attempt();
+    expect(fifth.status).toBe(423);
+    expect(fifth.body.error.code).toBe("ACCOUNT_LOCKED");
+    // Even the right password is refused while locked.
+    const locked = await request(app).post("/v1/auth/password/change").set("x-internal-key", TEST_INTERNAL_KEY).set("x-client-ip", "203.0.113.9").set("Authorization", `Bearer ${token}`).send({ currentPassword: "FirstPass1", newPassword: "SecondPass2" });
+    expect(locked.body.error.code).toBe("ACCOUNT_LOCKED");
+  });
+
   it("'Request new' re-sends login details to accounts that haven't activated", async () => {
     const first = await invite("teacher@example.com", "STAFF");
     outbox.length = 0;
